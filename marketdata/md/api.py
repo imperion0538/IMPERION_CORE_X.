@@ -4,7 +4,7 @@ import asyncio
 from datetime import timedelta
 from aiohttp import web
 from pathlib import Path
-from . import research_service, research_store, advanced, analysis, card4k, charts, config, db, heatmap, http, orderbook, state, whales as whale_flow, reports, research, scoring, macro
+from . import advanced, analysis, card4k, charts, config, db, heatmap, http, orderbook, state, whales as whale_flow, reports, research, scoring, macro
 from . import intelligence, quality, livebook, ingest, context, liquidation_map, onchain, outbox
 
 def _key_ok(req):
@@ -27,7 +27,7 @@ def _rate_ok(req, limit=120):
 async def auth(req, handler):
     if req.path == "/api/db-connections" and not _key_ok(req):
         return web.json_response({"error": "unauthorized"}, status=401)
-    if req.path in ("/", "/health", "/ready", "/panel", "/panel/classic", "/panel/research", "/panel/intelligence") or _key_ok(req):
+    if req.path in ("/", "/health", "/ready", "/panel", "/panel/classic", "/panel/research") or _key_ok(req):
         return await handler(req)
     if config.PUBLIC_READ and req.method == "GET":
         if not _rate_ok(req): return web.json_response({"error": "rate limited"}, status=429, headers={"Retry-After": "60"})
@@ -43,7 +43,7 @@ async def health(req):
     stale = [name for name, h in state.stream_health.items()
              if name != "binance_liq" and now - h["last_msg"] > (420 if name == "rest_snapshots" else 120)]
     data_status = "starting" if not state.stream_health else "degraded" if stale else "active"
-    return j({"status": "ok", "version": "3.0.1", "data_status": data_status, "ingest_queue": ingest.QUEUE.qsize(),
+    return j({"status": "ok", "version": "2.2", "data_status": data_status, "ingest_queue": ingest.QUEUE.qsize(),
               "ingestion": dict(quality.counters), "stale_streams": stale, "streams": {n: {"age_s": int(now - h["last_msg"]), "reconnects": h["reconnects"], "msgs": h["msgs"]} for n, h in state.stream_health.items()}})
 
 
@@ -292,29 +292,9 @@ async def card4k_png(req):
 async def db_conns(req):
     return j({"self": db.APP_NAME, "connections": await db.connections()})
 
-async def dossier_report(req):
-    if _coin(req) not in config.COINS:
-        return web.json_response({"error": "Coin is not monitored"}, status=400)
-    return j(await research_service.generate(_coin(req)))
-
-async def dossier_history(req):
-    if _coin(req) not in config.COINS:
-        return web.json_response({"error": "Coin is not monitored"}, status=400)
-    doc = await research_store.history(_coin(req), req.query.get("id"))
-    return j(doc) if doc is not None else web.json_response({"error": "Not found"}, status=404)
-
-async def dossier_performance(req):
-    if _coin(req) not in config.COINS:
-        return web.json_response({"error": "Coin is not monitored"}, status=400)
-    return j(await research_store.performance(_coin(req)))
-
-async def dossier_panel(req):
-    return web.FileResponse(PANEL.with_name("panel-intelligence.html"), headers={"Cache-Control": "no-cache"})
-
-
 def app():
     a = web.Application(middlewares=[auth])
-    a.add_routes([web.get("/api/dossier", dossier_report), web.get("/api/dossier/history", dossier_history), web.get("/api/dossier/performance", dossier_performance), web.get("/panel/intelligence", dossier_panel), web.get("/", health), web.get("/health", health), web.get("/api/analysis", an), web.get("/api/advanced", advanced_report), web.get("/api/options/flow", options_flow), web.get("/api/report", live_report),
+    a.add_routes([web.get("/", health), web.get("/health", health), web.get("/api/analysis", an), web.get("/api/advanced", advanced_report), web.get("/api/options/flow", options_flow), web.get("/api/report", live_report),
                   web.get("/api/research", research_report), web.get("/api/macro", macro_data), web.get("/api/scores", scores),
                   web.get("/api/heatmap", heat),
                   web.get("/panel/research", research_panel), web.get("/ready", ready), web.get("/api/intelligence", intelligence_report), web.get("/api/quality", data_quality),

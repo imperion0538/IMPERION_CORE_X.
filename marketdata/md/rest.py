@@ -154,7 +154,6 @@ async def options_summary(c):
                          {"currency": c, "start_timestamp": now_ms - 2 * 86400000, "end_timestamp": now_ms, "resolution": 3600}))["result"]["data"]
     return {"index": idx, "oi_usd": (tc + tp) * idx, "put_call": tp / max(1e-9, tc), "dvol": dv[-1][4] if dv else None,
             "dvol_24h_ago": (dv[-25][4] if len(dv) > 25 else dv[0][4]) if dv else None, "expiries": exps, "exchange_greeks": [g for g in exchange_greeks if g and g["greeks"]],
-            "volatility_surface": option_metrics.volatility_surface(by, now),
             "greeks_model": "Black-76 using Deribit mark IV and forward",
             "gex_method": "Gamma × base OI × index² × 1%; signed proxy assumes calls positive and puts negative. Dealer positions are unknown."}
 

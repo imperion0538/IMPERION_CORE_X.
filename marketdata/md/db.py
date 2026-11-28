@@ -7,7 +7,7 @@ log = logging.getLogger("db")
 # Bu sürecin veritabanındaki kimliği. Yalnızca writer_lock tablosundaki kimlik yazabilir;
 # böylece kapanmamış eski dağıtımlar (ör. Railway'de "REMOVED" görünüp çalışmaya devam eden süreç) veri yazamaz.
 APP_NAME = f"md:{os.environ.get('RAILWAY_DEPLOYMENT_ID', socket.gethostname())[:40]}:{int(time.time())}:{os.urandom(4).hex()}"
-WRITE_TABLES = ("alert_outbox", "research_snapshots", "trade_write_batches", "liquidations", "trades_1m", "whale_trades", "deriv_snap", "options_snap", "telegram_deliveries", "depth_snap", "macro_snap", "obs_1m", "book_slip", "onchain_snap", "research_dossiers", "research_scenarios", "research_outcomes")
+WRITE_TABLES = ("alert_outbox", "research_snapshots", "trade_write_batches", "liquidations", "trades_1m", "whale_trades", "deriv_snap", "options_snap", "telegram_deliveries", "depth_snap", "macro_snap", "obs_1m", "book_slip", "onchain_snap")
 
 GUARD = """
 CREATE TABLE IF NOT EXISTS writer_lock (id INT PRIMARY KEY DEFAULT 1, app TEXT NOT NULL, since TIMESTAMPTZ NOT NULL DEFAULT now(), CHECK (id = 1));
@@ -98,26 +98,6 @@ CREATE TABLE IF NOT EXISTS onchain_snap (
   ts TIMESTAMPTZ NOT NULL, coin TEXT NOT NULL, chain TEXT NOT NULL, data JSONB NOT NULL,
   PRIMARY KEY (coin, ts));
 CREATE INDEX IF NOT EXISTS onchain_snap_ts ON onchain_snap (ts DESC);
-CREATE TABLE IF NOT EXISTS research_dossiers (
- id TEXT PRIMARY KEY,coin TEXT NOT NULL,ts TIMESTAMPTZ NOT NULL,bucket TIMESTAMPTZ NOT NULL,data JSONB NOT NULL,
- UNIQUE(coin,bucket));
-ALTER TABLE research_dossiers ADD COLUMN IF NOT EXISTS payload TEXT;
-ALTER TABLE research_dossiers DROP CONSTRAINT IF EXISTS research_dossiers_coin_bucket_key;
-CREATE UNIQUE INDEX IF NOT EXISTS research_dossiers_payload_bucket ON research_dossiers(coin,bucket) WHERE payload IS NOT NULL;
-CREATE INDEX IF NOT EXISTS research_dossiers_coin_ts ON research_dossiers(coin,ts DESC);
-CREATE TABLE IF NOT EXISTS research_scenarios (
- id TEXT PRIMARY KEY,dossier_id TEXT NOT NULL REFERENCES research_dossiers(id) ON DELETE CASCADE,
- coin TEXT NOT NULL,ts TIMESTAMPTZ NOT NULL,data JSONB NOT NULL);
-CREATE INDEX IF NOT EXISTS research_scenarios_coin_ts ON research_scenarios(coin,ts DESC);
-CREATE TABLE IF NOT EXISTS research_outcomes (
- scenario_id TEXT NOT NULL REFERENCES research_scenarios(id) ON DELETE CASCADE,
- horizon INT NOT NULL,ts TIMESTAMPTZ NOT NULL,data JSONB NOT NULL,terminal BOOLEAN NOT NULL DEFAULT FALSE,
- PRIMARY KEY(scenario_id,horizon));
-CREATE OR REPLACE FUNCTION md_immutable_dossier() RETURNS trigger AS $$
-BEGIN RAISE EXCEPTION 'research dossier is immutable'; END $$ LANGUAGE plpgsql;
-DROP TRIGGER IF EXISTS immutable_dossier ON research_dossiers;
-CREATE TRIGGER immutable_dossier BEFORE UPDATE ON research_dossiers FOR EACH ROW EXECUTE FUNCTION md_immutable_dossier();
-
 """
 RETENTION = [("alert_outbox", 7), ("research_snapshots", 35), ("trade_write_batches", 2), ("depth_snap", 10), ("trades_1m", 35), ("whale_trades", 120), ("liquidations", 120), ("deriv_snap", 120), ("options_snap", 60), ("macro_snap", 90), ("obs_1m", 35), ("book_slip", 7), ("onchain_snap", 14)]
 pool: asyncpg.Pool | None = None

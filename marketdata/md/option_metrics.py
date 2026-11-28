@@ -70,34 +70,3 @@ def expiry_metrics(rows, spot, seconds):
         "top_strike_gex": sorted(curve, key=lambda x: abs(x["signed_gex_usd_1pct"]), reverse=True)[:5] if covered else [],
         "strike_profile": curve,
     }
-
-
-def volatility_surface(by_expiry, now):
-    """Nearest listed 25-delta IV, model-delta convention and strike-distance limits."""
-    out = []
-    for expiry, rows in sorted(by_expiry.items()):
-        seconds = (expiry-now).total_seconds()
-        if seconds <= 0: continue
-        valid = []
-        for r in rows:
-            if not all(__import__('math').isfinite(r[k]) for k in ('forward', 'strike', 'iv', 'oi', 'rate')): continue
-            if min(r['forward'], r['strike'], r['iv'], r['oi']) <= 0: continue
-            delta = greeks(r['forward'], r['strike'], r['iv'], seconds, r['rate'], r['side'])['delta']
-            valid.append({**r, 'delta': delta})
-        calls = [r for r in valid if r['side'] == 'C']
-        puts = [r for r in valid if r['side'] == 'P']
-        call = min(calls, key=lambda r: abs(r['delta']-.25)) if calls else None
-        put = min(puts, key=lambda r: abs(r['delta']+.25)) if puts else None
-        call = call if call and abs(call['delta']-.25) <= .08 else None
-        put = put if put and abs(put['delta']+.25) <= .08 else None
-        atm = min(valid, key=lambda r: abs(log(r['strike']/r['forward']))) if valid else None
-        atm = atm if atm and abs(log(atm['strike']/atm['forward'])) <= .05 else None
-        total = sum(r['oi'] for r in rows)
-        out.append({'expiry': expiry.isoformat(), 'days': seconds/86400, 'status': 'available' if call and put and atm else 'partial',
-                    'atm_iv_pct': atm['iv']*100 if atm else None,
-                    'call_25delta_iv_pct': call['iv']*100 if call else None, 'put_25delta_iv_pct': put['iv']*100 if put else None,
-                    'put_minus_call_skew_vol_points': (put['iv']-call['iv'])*100 if call and put else None,
-                    'model_delta_call': call['delta'] if call else None, 'model_delta_put': put['delta'] if put else None,
-                    'iv_oi_coverage_pct': sum(r['oi'] for r in valid)/total*100 if total else None})
-    return {'status': 'available' if out else 'unavailable', 'maturities': out,
-            'method': 'Deribit observed mark IV, nearest listed strike; Black-76 model delta (not exchange delta). Delta tolerance 0.08; ATM log-moneyness tolerance 0.05. Skew=put IV minus call IV. No interpolation.'}

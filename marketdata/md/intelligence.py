@@ -292,7 +292,7 @@ async def generate(coin="BTC"):
                 "breadth": context.breadth(), "history": candles.load(coin, "1h", 1000)}
         results = await asyncio.gather(*(asyncio.wait_for(task, 35) for task in jobs.values()), return_exceptions=True)
         try:
-            pc = await asyncio.wait_for(ctx_task, 14)
+            pc = await asyncio.wait_for(ctx_task, 4)
         except Exception as exc:
             pc = exc
         if not ctx_task.done():
