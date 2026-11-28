@@ -5,7 +5,7 @@ from datetime import timedelta
 from aiohttp import web
 from pathlib import Path
 from . import advanced, analysis, card4k, charts, config, db, heatmap, http, orderbook, state, whales as whale_flow, reports, research, scoring, macro
-from . import intelligence, quality, livebook, ingest, context, outbox
+from . import intelligence, quality, livebook, ingest, context, liquidation_map, onchain, outbox
 
 def _key_ok(req):
     if not config.API_KEY: return False
@@ -43,7 +43,7 @@ async def health(req):
     stale = [name for name, h in state.stream_health.items()
              if name != "binance_liq" and now - h["last_msg"] > (420 if name == "rest_snapshots" else 120)]
     data_status = "starting" if not state.stream_health else "degraded" if stale else "active"
-    return j({"status": "ok", "version": "2.1", "data_status": data_status, "ingest_queue": ingest.QUEUE.qsize(),
+    return j({"status": "ok", "version": "2.2", "data_status": data_status, "ingest_queue": ingest.QUEUE.qsize(),
               "ingestion": dict(quality.counters), "stale_streams": stale, "streams": {n: {"age_s": int(now - h["last_msg"]), "reconnects": h["reconnects"], "msgs": h["msgs"]} for n, h in state.stream_health.items()}})
 
 
@@ -164,6 +164,13 @@ async def heat_png(req):
     h = await heatmap.model(c, w)
     return web.Response(body=charts.heatmap_png(h, f"{c} tahmini likidasyon modeli · {w} · gerçekleşen tasfiye değildir"), content_type="image/png")
 async def liq(req): return j(await heatmap.realized(_coin(req), _win(req)))
+async def liquidation_map_report(req):
+    window = _win(req, "4h")
+    if window not in heatmap.WINDOWS:
+        return web.json_response({"error": f"window şunlardan biri olmalı: {list(heatmap.WINDOWS)}"}, status=400)
+    return j(await liquidation_map.report(_coin(req), window))
+async def onchain_report(req):
+    return j(await onchain.latest(_coin(req)))
 async def whales(req):
     secs = {"1h": 3600, "4h": 14400, "24h": 86400, "7d": 604800}.get(_win(req, "4h"), 14400)
     async with db.pool.acquire() as c:
@@ -294,7 +301,7 @@ def app():
                   web.get("/api/live", live),
                   web.get("/api/replay-check", replay_check),
                   web.get("/api/research4k.png", research_png), web.get("/api/forward-evidence", forward_evidence), web.get("/api/research-history", research_history), web.get("/api/risk", risk),
-                  web.get("/api/heatmap.png", heat_png), web.get("/api/liquidations", liq), web.get("/api/whales", whales), web.get("/api/whale-flow", whale_report),
+                  web.get("/api/heatmap.png", heat_png), web.get("/api/liquidations", liq), web.get("/api/liquidations/map", liquidation_map_report), web.get("/api/onchain", onchain_report), web.get("/api/whales", whales), web.get("/api/whale-flow", whale_report),
                   web.get("/api/derivatives", deriv), web.get("/api/options", opts), web.get("/api/alts", alts), web.get("/api/cvd", cvd),
                   web.get("/panel", panel), web.get("/panel/classic", classic_panel), web.get("/api/candles", dashboard_candles), web.get("/api/tickers", dashboard_tickers), web.get("/api/coins", coins), web.get("/api/depth", depth), web.get("/api/orderbook.png", depth_png),
                   web.get("/api/cvd.png", cvd_png), web.get("/api/liquidations.png", liq_png), web.get("/api/card.png", card_png),

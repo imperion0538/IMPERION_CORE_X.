@@ -3,7 +3,7 @@ import asyncio
 import statistics
 import time
 from datetime import datetime, timedelta, timezone
-from . import analysis, public_context, candles, config, context, db, evidence, http, ingest, livebook, orderbook, observe, quality, state, whales
+from . import analysis, public_context, candles, config, context, db, evidence, heatmap, http, ingest, liquidation_map, livebook, observe, onchain, orderbook, quality, state, whales
 
 UTC = timezone.utc
 WINDOWS = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "24h": 1440}
@@ -181,7 +181,46 @@ def _slip(source, size, side):
     return cell.get("slippage_bps")
 
 
-def build_dossier(coin, frames, flows, derivatives, books, assessment, liquidations_doc, options):
+def build_attention(coin, frames, books, derivatives, minute_obs, realized_map, chain):
+    """Bakılacak yerler. Bayat satır sona gider. En fazla altı satır. Skor yoktur."""
+    items = []
+    hour = frames.get("1h") or {}
+    if hour.get("prior_20_high") is not None:
+        items.append({"place": "1s önceki tepe", "level": hour["prior_20_high"], "source": "closed_1h",
+                      "note": "Kapanış ve akış elle teyit edilir. Emir fiyatı değildir."})
+    if hour.get("prior_20_low") is not None:
+        items.append({"place": "1s önceki dip", "level": hour["prior_20_low"], "source": "closed_1h",
+                      "note": "Kapanış ve akış elle teyit edilir. Emir fiyatı değildir."})
+    live = []
+    for source in books.get("sources") or []:
+        slip = _slip(source, 10000, "buy")
+        if source.get("status") == "live" and slip is not None:
+            live.append((slip, source))
+    if live:
+        slip, source = max(live, key=lambda item: item[0])
+        items.append({"place": f"{source['venue']} {source['market']} alım kayması", "level": slip, "unit": "bps",
+                      "notional_usd": 10000, "source": "live_l2"})
+    basis = ((minute_obs or {}).get("windows") or {}).get("15m") or {}
+    if basis.get("usd_basis_bps") is not None:
+        items.append({"place": "Hyperliquid eksi Coinbase", "level": basis["usd_basis_bps"], "unit": "bps", "source": "obs_1m"})
+    for row in (realized_map or {}).get("places") or []:
+        items.append({"place": row["name"], "level": row["price"], "usd": row.get("usd"),
+                      "source": "observed_liquidation_prints"})
+    chain = chain or {}
+    if chain.get("status") == "available" and chain.get("headline"):
+        items.append({"place": "Zincir durumu", "level": None, "text": chain["headline"], "source": chain.get("current", {}).get("source")})
+    age = None
+    fresh = [row for row in (derivatives.get("venues") or {}).values()
+             if row.get("funding_8h") is not None and row.get("oi_usd") is not None and row.get("age_seconds", 9999) <= 420]
+    if fresh:
+        age = max(row["age_seconds"] for row in fresh)
+    if age is not None and age > 180:
+        items.append({"place": "Funding yaşı", "level": age, "unit": "seconds", "source": "derivatives", "stale": True})
+    ordered = [row for row in items if not row.get("stale")] + [row for row in items if row.get("stale")]
+    return ordered[:6]
+
+
+def build_dossier(coin, frames, flows, derivatives, books, assessment, liquidations_doc, options, minute_obs=None, realized_map=None, chain=None):
     """Tek okuma belgesi. Skor, hedef ve emir içermez."""
     watch = {"VERİ YETERSİZ": "BAKMA", "ÇELİŞKİLER VAR": "BEKLE"}.get(assessment["state"], "BAKILIR")
     place = {name: _structure(frames.get(name)) for name in ("15m", "1h", "4h")}
@@ -230,6 +269,14 @@ def build_dossier(coin, frames, flows, derivatives, books, assessment, liquidati
                                       "text": "4 saatte bildirilen long ve short likidasyonlar. Tahmini ısı haritası bu toplama dahil değildir."},
             "liquidation_model": {"included": False, "note": "Tahmini ısı haritası bu belgede yoktur. /api/heatmap varsayılan kaldıraç modelidir."},
             "options": options_block,
+            "ilgi": [] if watch == "BAKMA" else build_attention(coin, frames, books, derivatives, minute_obs, realized_map, chain),
+            "onchain": {"status": (chain or {}).get("status"), "headline": (chain or {}).get("headline"),
+                        "age_seconds": (chain or {}).get("age_seconds"),
+                        "reason": (chain or {}).get("reason")},
+            "liquidation_map": {"kind": (realized_map or {}).get("kind"), "places": (realized_map or {}).get("places") or [],
+                                "concentration": (realized_map or {}).get("concentration"),
+                                "model_included": False,
+                                "deep_path": "/api/liquidations/map"},
             "counter_evidence": assessment["counter_evidence"], "blockers": assessment["blockers"],
             "signal": None, "automatic_execution": False}
 
@@ -273,7 +320,7 @@ async def generate(coin="BTC"):
             feeds.update({key: {"status": "unavailable", "source": labels[0]} for key, labels in public_context.FEEDS.items()})
         elif any(feeds[k].get("status") != "available" for k in public_context.FEEDS):
             provenance["public_context"]["status"] = "partial"
-        result = {"schema_version": "2.1", "coin": coin, "generated_utc": datetime.now(UTC).isoformat(),
+        result = {"schema_version": "2.2", "coin": coin, "generated_utc": datetime.now(UTC).isoformat(),
                   "assembly_seconds": round(time.time()-start, 2), "source_status": provenance,
                   "price_consensus": consensus(coin), "quality": dq, "timeframes": frames,
                   "flows": flows, "derivatives": der, "live_orderbooks": books,
@@ -302,13 +349,24 @@ async def generate(coin="BTC"):
             result["minute_observations"] = await observe.load(coin)
         except Exception:
             result["minute_observations"] = {"status": "unavailable", "windows": {}}
-        result["dossier"] = build_dossier(coin, frames, flows, der, books, result["assessment"], result.get("liquidations"), result.get("options"))
+        try:
+            printed = await heatmap.realized(coin, "4h")
+            result["liquidation_map"] = liquidation_map.summarize(printed, result["price_consensus"].get("reference"))
+        except Exception:
+            result["liquidation_map"] = {"status": "unavailable", "kind": "observed_liquidation_prints", "places": [], "model_included": False}
+        try:
+            result["onchain"] = await onchain.latest(coin)
+        except Exception:
+            result["onchain"] = {"status": "unavailable", "headline": None}
+        result["dossier"] = build_dossier(coin, frames, flows, der, books, result["assessment"], result.get("liquidations"), result.get("options"),
+                                           result.get("minute_observations"), result.get("liquidation_map"), result.get("onchain"))
         result["limitations"] = [
             "Büyük borsa işlemi, kimliği bilinen balina veya zincir üstü transfer anlamına gelmez.",
             "Emir defteri görünür ve sınırlı derinliktedir; emir azalması iptal/gerçekleşme olarak ayrıştırılamaz.",
             "GEX bayi pozisyonu değildir; işaretli GEX bir varsayımdır. Max pain fiyat hedefi değildir.",
             "Geçmiş benzerlikler canlı başarı olasılığı veya gelecekteki kâr vaadi değildir.",
             "Tahmini likidasyon haritası gözlenen tasfiye değildir ve bu belgenin durumuna girmez.",
+            "Zincir durumu cüzdan etiketi veya borsa net akışı değildir.",
             "Her kaynak kendi zaman damgasını taşır; eşzamanlı borsa görüntüsü garantisi yoktur.",
         ]
         return result
