@@ -108,6 +108,22 @@ async def handle(chat, text):
         return
     cmd = parts[0].split("@")[0].lower()
     rest = parts[1:]
+    if cmd == "/dosya":
+        from . import research_service
+        coin = _args(rest, "15m")[0]
+        if coin not in config.COINS:
+            return
+        doc = await research_service.generate(coin)
+        content = research_service.text(doc).encode("utf-8")
+        client = await http.session()
+        form = aiohttp.FormData()
+        form.add_field("chat_id", str(chat))
+        form.add_field("caption", f"{coin} araştırma dosyası · {doc['id'][:16]}")
+        form.add_field("document", content, filename=f"IMPERION-{coin}-research.txt", content_type="text/plain")
+        async with client.post(f"{API}/sendDocument", data=form) as response:
+            if response.status != 200:
+                log.warning("Araştırma dosyası teslim HTTP %s", response.status)
+        return
     if config.TELEGRAM_CARD_ONLY and cmd in ("/btc", "/eth", "/sol", "/analiz"):
         coin = cmd[1:].upper() if cmd != "/analiz" else _args(rest, "24h")[0]
         if coin not in config.COINS:
