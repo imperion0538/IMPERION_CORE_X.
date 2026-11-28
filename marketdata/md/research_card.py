@@ -28,7 +28,7 @@ def _render(r):
     q = r["quality"]
     fig.text(.56, .956, r["assessment"]["state"], color="#b9ffca", fontsize=27, weight="bold")
     report_time = datetime.fromisoformat(r["generated_utc"]).astimezone(ZoneInfo("Europe/Istanbul"))
-    fig.text(.56, .925, f"{report_time:%d.%m.%Y %H:%M:%S} TSİ · İşlem akışı {q['live_sources']}/{q['expected_sources']} · Canlı L2 {r['live_orderbooks']['live_sources']}/3", color="white", fontsize=16)
+    fig.text(.56, .925, f"{report_time:%d.%m.%Y %H:%M:%S} TSİ · İşlem akışı {q['live_sources']}/{q['expected_sources']} · Canlı L2 {r['live_orderbooks']['live_sources']}/{r['live_orderbooks'].get('expected_sources', 5)}", color="white", fontsize=16)
     if LOGO.exists():
         ax = fig.add_axes([.9, .92, .08, .065]); ax.imshow(plt.imread(LOGO)); ax.axis("off")
 

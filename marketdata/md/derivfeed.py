@@ -173,7 +173,7 @@ LIVE_UPSERT = """INSERT INTO deriv_snap (ts, venue, coin, price, oi_usd, funding
                          price=COALESCE(EXCLUDED.price, deriv_snap.price),
                          oi_usd=COALESCE(EXCLUDED.oi_usd, deriv_snap.oi_usd),
                          funding_8h=COALESCE(EXCLUDED.funding_8h, deriv_snap.funding_8h),
-                         extra=(deriv_snap.extra || EXCLUDED.extra) || jsonb_build_object('_field_observed_epoch', COALESCE(deriv_snap.extra->'_field_observed_epoch','{}'::jsonb) || (EXCLUDED.extra->'_field_observed_epoch'))"""
+                         extra=(COALESCE(deriv_snap.extra,'{}'::jsonb) || EXCLUDED.extra) || jsonb_build_object('_field_observed_epoch', COALESCE(deriv_snap.extra->'_field_observed_epoch','{}'::jsonb) || (EXCLUDED.extra->'_field_observed_epoch'))"""
 
 
 async def persist_live():

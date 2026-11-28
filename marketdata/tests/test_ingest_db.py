@@ -126,3 +126,9 @@ async def test_live_derivative_upsert_preserves_each_field_clock(database):
     assert extra['_field_observed_epoch']=={'price':999,'oi_usd':100,'funding_8h':100}
     out=overlay_live({'fixture':{'price':r['price'],'oi_usd':r['oi_usd'],'funding_8h':r['funding_8h'],'age_seconds':1,**extra}}, {}, 'BTC',1000)
     assert out['fixture']['price']==101 and out['fixture']['oi_usd'] is None
+    async with database.acquire() as c:
+        await c.execute("UPDATE deriv_snap SET extra=NULL WHERE venue='fixture'")
+        await c.executemany(LIVE_UPSERT,[(ts,'fixture','BTC',102,None,None,json.dumps({'_field_observed_epoch':{'price':1000}}))])
+        extra=json.loads(await c.fetchval("SELECT extra FROM deriv_snap WHERE venue='fixture'"))
+        assert extra['_field_observed_epoch']['price']==1000
+
