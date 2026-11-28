@@ -42,8 +42,9 @@ def windows(rows, now):
         return {"status": "unavailable", "windows": {}}
     out = {}
     for name, seconds in (("15m", 900), ("1h", 3600), ("4h", 14400)):
-        start = now - timedelta(seconds=seconds)
-        picked = [r for r in rows if r["ts"] > start]
+        end = now.replace(second=0,microsecond=0)
+        start = end - timedelta(seconds=seconds)
+        picked = sorted((r for r in rows if start <= r["ts"] < end),key=lambda r:r["ts"])
         if not picked:
             out[name] = None
             continue

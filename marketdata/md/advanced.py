@@ -156,7 +156,7 @@ async def research(coin):
             expected = cov["expected_minutes"]
             perp = [s for s in cov["sources"] if s["market"] == "perp"]
             coverage = max((s["observed_minutes"]/expected for s in perp), default=0) if expected else 0
-            cvd = flow["cvd"].get("perp",{}).get("delta")
+            cvd = flow.get("comparable_cvd",{}).get("perp",{}).get("delta")
             # No events does not prove zero liquidations when source health is unknown.
             healthy = any(name.endswith("_liq") and time_ok(h) for name,h in state.stream_health.items())
             liq = hist[1] if hist[1] is not None else 0 if healthy else None

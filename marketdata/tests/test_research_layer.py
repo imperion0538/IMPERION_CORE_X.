@@ -29,8 +29,8 @@ def test_observation_windows_mark_same_direction_only_when_both_sides_exist():
     } for i in range(1, 21)]
     out = observe.windows(rows, now)
     assert out["windows"]["15m"]["same_direction"] is False
-    assert out["windows"]["15m"]["minutes"] == 14
-    assert out["windows"]["15m"]["spot_delta_usd"] == 28
+    assert out["windows"]["15m"]["minutes"] == 15
+    assert out["windows"]["15m"]["spot_delta_usd"] == 30
     assert out["windows"]["15m"]["usd_basis_bps"] == 12.5
     assert observe.windows([], now)["status"] == "unavailable"
 
@@ -44,7 +44,8 @@ def test_live_overlay_replaces_only_fresh_fields():
     assert out["binance"]["price"] == 2
     assert out["binance"]["oi_usd"] == 10
     assert out["binance"]["funding_8h"] == 0.02
-    assert out["binance"]["age_seconds"] == 15
+    assert out["binance"]["age_seconds"] == 200
+    assert out["binance"]["field_age_seconds"]["oi_usd"] == 200
     assert out["binance"]["premium"] == 0.001
     stale = {("bybit", "BTC"): {"price": 9, "price_ts": 100, "price_transport": "websocket"}}
     assert "bybit" not in derivfeed.overlay_live({}, stale, "BTC", now=1005)

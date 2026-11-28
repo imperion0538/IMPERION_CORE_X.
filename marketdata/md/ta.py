@@ -156,10 +156,11 @@ def analyze(candles, lookback=120):
     highs = sorted([p[1] for p in piv if p[2] == "H" and p[1] > price * (1 + MIN_DIST)])
     lows = sorted([p[1] for p in piv if p[2] == "L" and p[1] < price * (1 - MIN_DIST)], reverse=True)
     hi = max(c[2] for c in seg); lo = min(c[3] for c in seg)
-    res_c = highs[0] if highs else price * 1.01
-    sup_c = lows[0] if lows else price * 0.99
+    res_c = highs[0] if highs else hi
+    sup_c = lows[0] if lows else lo
     return {
         "price": price, "structure": st, "pivots": piv,
+        "level_sources": {"resistance":"confirmed pivot" if highs else "observed range high", "support":"confirmed pivot" if lows else "observed range low"},
         "resistance": zone(res_c), "support": zone(sup_c),
         "major_res": zone(hi, 0.12), "local_low": min(c[3] for c in seg[-48:]), "macro_low": lo, "range_high": hi,
         "ote": ote(seg, st["trend"]), "liq": liquidity(seg, piv, price),

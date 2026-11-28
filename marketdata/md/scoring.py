@@ -17,16 +17,16 @@ def score_direction(a):
     score = 0
     reasons = []
     p = a.get("price_change_pct", {})
-    if p.get("4h", 0) > 1:
+    if (p.get("4h") or 0) > 1:
         score += 15; reasons.append("4h fiyat yükseliş")
-    elif p.get("4h", 0) < -1:
+    elif (p.get("4h") or 0) < -1:
         score -= 15; reasons.append("4h fiyat düşüş")
 
     oc = a.get("derivatives", {}).get("oi_change_pct", {}).get("4h")
     if oc is not None:
-        if oc > 2 and p.get("4h", 0) > 0:
+        if oc > 2 and (p.get("4h") or 0) > 0:
             score += 10; reasons.append("OI artışı + fiyat yükseliş")
-        elif oc > 2 and p.get("4h", 0) < 0:
+        elif oc > 2 and (p.get("4h") or 0) < 0:
             score -= 10; reasons.append("OI artışı + fiyat düşüş (yeni short?)")
 
     fa = a.get("derivatives", {}).get("funding_ann_pct")
@@ -44,12 +44,14 @@ def score_direction(a):
             score -= 10; reasons.append("negatif Coinbase primi")
 
     f4 = a.get("flows", {}).get("4h", {})
-    cvd_p = f4.get("cvd", {}).get("perp", {}).get("delta")
+    cvd_p = f4.get("comparable_cvd", {}).get("perp", {}).get("delta")
     if cvd_p and abs(cvd_p) > 10_000_000:
         score += 8 if cvd_p > 0 else -8
         reasons.append(f"perp CVD {'alım' if cvd_p > 0 else 'satım'} baskısı")
 
-    return {"score": max(-100, min(100, score)), "reasons": reasons, "status": "estimated"}
+    available = [p.get("4h"),oc,fa,cp,cvd_p]
+    enough = sum(safe_num(v) is not None for v in available) >= 3
+    return {"score": max(-100,min(100,score)) if enough else None, "reasons": reasons, "status": "estimated" if enough else "insufficient_data", "method": "Heuristic directional index, not a success probability or order."}
 
 def extract_features(a, adv, mac):
     features = {
@@ -75,5 +77,5 @@ async def compute_scores(coin="BTC"):
         "cascade": adv.get("cascade") if isinstance(adv, dict) else {"status": "unavailable"},
         "features": features,
         "macro_status": mac.get("status", "insufficient_data"),
-        "status": "observed" if a else "insufficient_data"
+        "status": direction["status"]
     }

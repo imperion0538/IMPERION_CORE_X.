@@ -8,10 +8,36 @@ UTC = timezone.utc
 BN = "https://fapi.binance.com"
 WIN = {"1h": 3600, "4h": 14400, "24h": 86400}
 
+async def ticker24h(coin):
+    async def load():
+        row = await http.get(f"{BN}/fapi/v1/ticker/24hr", {"symbol": coin+"USDT"})
+        def value(key):
+            v = float(row[key])
+            if not math.isfinite(v): raise ValueError("non-finite ticker")
+            return v
+        return {"last_price": value("lastPrice"), "high": value("highPrice"), "low": value("lowPrice"),
+                "volume_base": value("volume"), "volume_quote": value("quoteVolume"),
+                "change_pct": value("priceChangePercent"), "open_time_ms": int(row["openTime"]),
+                "close_time_ms": int(row["closeTime"]), "source": "Binance USD-M rolling 24h ticker"}
+    return await http.cached(f"ticker24h:{coin}", 30, load)
+
+
+def closed_returns(rows, now_ms):
+    valid = {int(r[0]): r for r in rows if int(r[6]) < now_ms
+             and math.isfinite(float(r[4])) and float(r[4]) > 0}
+    if not valid: raise ValueError("no closed minute candles")
+    latest = max(valid)
+    if now_ms-int(valid[latest][6]) > 120000: raise ValueError("stale minute candles")
+    price = float(valid[latest][4])
+    return price, {name: (price/float(valid[latest-minutes*60000][4])-1)*100
+                   if latest-minutes*60000 in valid else None for name,minutes in (("1h",60),("4h",240))}
+
+
 async def price_changes(coin):
-    k = await http.get(f"{BN}/fapi/v1/klines", {"symbol": coin + "USDT", "interval": "1h", "limit": 25})
-    last = float(k[-1][4])
-    return last, {w: (last / float(k[-1 - h][4]) - 1) * 100 for w, h in (("1h", 1), ("4h", 4), ("24h", 24))}
+    rows, tick = await asyncio.gather(
+        http.get(f"{BN}/fapi/v1/klines", {"symbol": coin+"USDT", "interval": "1m", "limit": 242}), ticker24h(coin))
+    _, changes = closed_returns(rows, time.time()*1000)
+    return tick["last_price"], {**changes, "24h": tick["change_pct"]}
 
 async def deriv(coin):
     async with db.pool.acquire() as c:
@@ -21,7 +47,7 @@ async def deriv(coin):
             past[w] = await c.fetch("SELECT DISTINCT ON (venue) venue, oi_usd, price FROM deriv_snap WHERE coin=$1 AND ts <= now() - $2::interval AND ts > now() - $2::interval - interval '30 minutes' ORDER BY venue, ts DESC", coin, timedelta(seconds=s))
     venues = {r["venue"]: {"snapshot_utc": r["ts"].isoformat(), "age_seconds": max(0, int((datetime.now(UTC)-r["ts"]).total_seconds())), "price": r["price"], "oi_usd": r["oi_usd"], "funding_8h": r["funding_8h"], **json.loads(r["extra"] or "{}")} for r in latest}
     venues = overlay_live(venues, state.live_deriv, coin, time.time())
-    fresh_venues = {k: v for k, v in venues.items() if v["age_seconds"] <= 420}
+    fresh_venues = {k: v for k, v in venues.items() if v.get("field_age_seconds", {}).get("oi_usd", v["age_seconds"]) <= 420 and v.get("oi_usd") is not None}
     tot = sum(v["oi_usd"] or 0 for v in fresh_venues.values())
     oi_chg = {}
     for w, rows in past.items():
@@ -30,7 +56,7 @@ async def deriv(coin):
         if common:
             a = sum(venues[v]["oi_usd"] for v in common); b = sum(prev[v] for v in common)
             oi_chg[w] = (a / b - 1) * 100
-    known = [v for v in fresh_venues.values() if v["funding_8h"] is not None and v["oi_usd"]]
+    known = [v for v in fresh_venues.values() if v["funding_8h"] is not None and v["oi_usd"] and v.get("field_age_seconds", {}).get("funding_8h", v["age_seconds"]) <= 420]
     funding_oi = sum(v["oi_usd"] for v in known)
     fw = sum(v["funding_8h"] * v["oi_usd"] for v in known) / funding_oi if funding_oi else None
     base_changes = {}
@@ -52,15 +78,21 @@ async def flows(coin):
         for w, s in WIN.items():
             iv = timedelta(seconds=s)
             liq = await c.fetch("SELECT venue, side, sum(usd) usd, count(*) n FROM liquidations WHERE coin=$1 AND ts > now() - $2::interval GROUP BY venue, side", coin, iv)
-            cvd = await c.fetch("SELECT market, sum(buy_usd) b, sum(sell_usd) s FROM trades_1m WHERE coin=$1 AND ts > now() - $2::interval GROUP BY market", coin, iv)
+            cvd = await c.fetch("SELECT venue,market,count(*) minutes,max(ts) last_minute,sum(buy_usd) b,sum(sell_usd) s FROM trades_1m WHERE coin=$1 AND ts >= $2 AND ts < $3 GROUP BY venue,market", coin, end-iv, end)
             wh = await c.fetch("SELECT side, sum(usd) usd, count(*) n FROM whale_trades WHERE coin=$1 AND ts > now() - $2::interval GROUP BY side", coin, iv)
             L = {"long": 0.0, "short": 0.0, "by_venue": {}}
             for r in liq:
                 L[r["side"]] += r["usd"]; L["by_venue"].setdefault(r["venue"], {})[r["side"]] = r["usd"]
-            C = {r["market"]: {"buy": r["b"], "sell": r["s"], "delta": r["b"] - r["s"]} for r in cvd}
+            C,comparable = {},{}
+            for r in cvd:
+                group = C.setdefault(r["market"],{"buy":0.,"sell":0.,"delta":0.})
+                group["buy"] += r["b"];group["sell"] += r["s"];group["delta"] += r["b"]-r["s"]
+                if r["minutes"]/(s//60) >= .8 and (end-r["last_minute"]).total_seconds() <= 120:
+                    group = comparable.setdefault(r["market"],{"delta":0.,"sources":0})
+                    group["delta"] += r["b"]-r["s"];group["sources"] += 1
             W = {r["side"]: {"usd": r["usd"], "n": r["n"]} for r in wh}
             coverage = await whales.coverage(c, coin, end - iv, end)
-            out[w] = {"coverage": coverage, "liquidations": L, "cvd": C, "whales": {"buy_usd": W.get("buy", {}).get("usd", 0), "sell_usd": W.get("sell", {}).get("usd", 0),
+            out[w] = {"coverage": coverage, "liquidations": L, "cvd": C, "comparable_cvd": comparable, "whales": {"buy_usd": W.get("buy", {}).get("usd", 0), "sell_usd": W.get("sell", {}).get("usd", 0),
                                                             "buy_n": W.get("buy", {}).get("n", 0), "sell_n": W.get("sell", {}).get("n", 0),
                                                             "net_usd": W.get("buy", {}).get("usd", 0) - W.get("sell", {}).get("usd", 0)}}
     return out
@@ -79,36 +111,44 @@ async def options(coin):
     return {**json.loads(r["data"]), "snapshot_utc": r["ts"].isoformat(),
             "age_seconds": age, "stale": age > 1800}
 
+def aligned_correlation(base, other):
+    by = lambda rows: {int(r[0]): float(r[4]) for r in rows if math.isfinite(float(r[4])) and float(r[4]) > 0}
+    b,c = by(base),by(other)
+    ts = sorted(set(b)&set(c))
+    if len(ts) < 25 or any(y-x != 3600000 for x,y in zip(ts,ts[1:])): return None
+    rb = [b[y]/b[x]-1 for x,y in zip(ts,ts[1:])]
+    ra = [c[y]/c[x]-1 for x,y in zip(ts,ts[1:])]
+    mb,ma = sum(rb)/len(rb),sum(ra)/len(ra)
+    cov = sum((x-mb)*(y-ma) for x,y in zip(rb,ra))/len(rb)
+    vb = sum((x-mb)**2 for x in rb)/len(rb); va = sum((x-ma)**2 for x in ra)/len(ra)
+    return {"corr": max(-1,min(1,cov/math.sqrt(vb*va))) if vb and va else None, "beta": cov/vb if vb else None,
+            "chg_24h_pct": (c[ts[-1]]/c[ts[-25]]-1)*100, "base_chg_24h_pct": (b[ts[-1]]/b[ts[-25]]-1)*100,
+            "samples": len(rb), "start_ms": ts[0], "end_ms": ts[-1], "method": "Timestamp-aligned closed hourly simple returns; gaps rejected."}
+
+
 async def alts(base="BTC", hours=168):
     async def build():
         async def k(sym):
             try:
-                r = await http.get(f"{BN}/fapi/v1/klines", {"symbol": sym, "interval": "1h", "limit": hours + 1})
-                return [float(x[4]) for x in r]
-            except Exception:
-                return None
-        syms = [base] + [a for a in config.ALTS if a != base]
-        names = {a: ("1000PEPEUSDT" if a == "PEPE" else a + "USDT") for a in syms}
-        closes = dict(zip(syms, await asyncio.gather(*[k(names[a]) for a in syms])))
-        b = closes[base]; rb = [b[i] / b[i - 1] - 1 for i in range(1, len(b))]
+                rows = await http.get(f"{BN}/fapi/v1/klines", {"symbol": sym, "interval": "1h", "limit": hours+2})
+                return [r for r in rows if int(r[6]) < time.time()*1000]
+            except Exception: return []
+        syms = [base]+[a for a in config.ALTS if a != base]
+        names = {a: ("1000PEPEUSDT" if a == "PEPE" else a+"USDT") for a in syms}
+        rows = dict(zip(syms,await asyncio.gather(*(k(names[a]) for a in syms))))
+        if not rows[base]: return []
         out = []
-        for a in syms[1:]:
-            c = closes.get(a)
-            if not c or len(c) != len(b): continue
-            ra = [c[i] / c[i - 1] - 1 for i in range(1, len(c))]
-            mb, ma = sum(rb) / len(rb), sum(ra) / len(ra)
-            cov = sum((x - mb) * (y - ma) for x, y in zip(rb, ra)) / len(rb)
-            vb = sum((x - mb) ** 2 for x in rb) / len(rb); va = sum((y - ma) ** 2 for y in ra) / len(ra)
-            out.append({"coin": a, "corr": cov / math.sqrt(vb * va) if vb and va else None, "beta": cov / vb if vb else None,
-                        "chg_24h_pct": (c[-1] / c[-25] - 1) * 100, "base_chg_24h_pct": (b[-1] / b[-25] - 1) * 100})
-        return sorted(out, key=lambda x: -(x["corr"] or 0))
-    return await http.cached(f"alts:{base}:{hours}", 600, build)
+        for coin in syms[1:]:
+            result = aligned_correlation(rows[base],rows[coin])
+            if result: out.append({"coin": coin, **result})
+        return sorted(out,key=lambda x: -(x["corr"] if x["corr"] is not None else -2))
+    return await http.cached(f"alts:{base}:{hours}",600,build)
 
 def summarize(a):
     """Verileri betimleyen kısa Türkçe maddeler (yorum değil, tavsiye değil)."""
     s = []
     p = a["price_change_pct"]
-    s.append(f"Fiyat 1s {p['1h']:+.2f}%, 4s {p['4h']:+.2f}%, 24s {p['24h']:+.2f}%.")
+    s.append("Fiyat: " + ", ".join(f"{k} {v:+.2f}%" if v is not None else f"{k} veri yok" for k,v in p.items()) + ". 1h/4h kapalı dakika kapanışları; 24h borsanın kayan penceresi.")
     oc = a["derivatives"]["oi_change_pct"]
     if "4h" in oc:
         d = "artıyor" if oc["4h"] > 0.5 else "azalıyor" if oc["4h"] < -0.5 else "yatay"
@@ -116,10 +156,10 @@ def summarize(a):
                  "Fiyat etkisi ayrıştırılmadığı için kontrat miktarındaki değişim bu ölçümden çıkarılamaz.")
     fa = a["derivatives"]["funding_ann_pct"]
     if fa is not None:
-        s.append(f"OI ağırlıklı funding yıllık {fa:+.1f}%: " + ("longlar ödüyor, long kalabalığı." if fa > 15 else "shortlar ödüyor, short kalabalığı." if fa < -5 else "nötre yakın."))
+        s.append(f"OI ağırlıklı funding yıllık {fa:+.1f}%: " + ("long tarafı ödeme yapar; pozisyon sahipliği bilinmez." if fa > 0 else "short tarafı ödeme yapar; pozisyon sahipliği bilinmez." if fa < 0 else "nötr."))
     f4 = a["flows"]["4h"]
     L = f4["liquidations"]
-    if L["long"] + L["short"] > 0:
+    if L["long"] is not None and L["short"] is not None and L["long"] + L["short"] > 0:
         s.append(f"Son 4 saatte likidasyon: long ${L['long']/1e6:.1f}M, short ${L['short']/1e6:.1f}M.")
     coverage = f4["coverage"]
     if coverage["sources"]:
@@ -128,7 +168,8 @@ def summarize(a):
     else:
         s.append("4 saatlik pencerede henüz dakikalık işlem kaydı yok.")
     w = f4["whales"]
-    s.append(f"Balina işlemleri (4s): alım ${w['buy_usd']/1e6:.1f}M, satım ${w['sell_usd']/1e6:.1f}M, net ${w['net_usd']/1e6:+.1f}M.")
+    if w:
+        s.append(f"Büyük işlemler (4s): alım ${w['buy_usd']/1e6:.1f}M, satım ${w['sell_usd']/1e6:.1f}M, net ${w['net_usd']/1e6:+.1f}M.")
     for m, lbl in (("spot", "Spot"), ("perp", "Perp")):
         if m in f4["cvd"]: s.append(f"{lbl} CVD (4s): ${f4['cvd'][m]['delta']/1e6:+.1f}M.")
     if a.get("coinbase_premium_pct") is not None:
@@ -137,7 +178,7 @@ def summarize(a):
     if h and h.get("clusters"):
         lo = min([c for c in h["clusters"] if c["side"] == "long"], key=lambda c: abs(c["dist_pct"]), default=None)
         hi = min([c for c in h["clusters"] if c["side"] == "short"], key=lambda c: abs(c["dist_pct"]), default=None)
-        if lo and hi: s.append(f"En yakın büyük likidasyon kümeleri: aşağıda ${lo['price']:,.0f} ({lo['dist_pct']:+.1f}%), yukarıda ${hi['price']:,.0f} ({hi['dist_pct']:+.1f}%).")
+        if lo and hi: s.append(f"Varsayımsal kaldıraç modelindeki en yakın kümeler (gerçekleşen tasfiye değildir): aşağıda ${lo['price']:,.0f} ({lo['dist_pct']:+.1f}%), yukarıda ${hi['price']:,.0f} ({hi['dist_pct']:+.1f}%).")
     ob = a.get("orderbook")
     if ob:
         b1 = ob["bands"]["1"]
@@ -148,7 +189,8 @@ def summarize(a):
     o = a.get("options")
     if o and not o.get("stale") and o.get("expiries"):
         dvol = f"{o['dvol']:.1f}" if o.get("dvol") is not None else "veri yok"
-        e = o["expiries"][0]; s.append(f"En yakın büyük opsiyon vadesi {e['expiry']}: max pain ${e['max_pain']:,.0f}, put/call {e['put_call']:.2f}. DVOL {dvol}.")
+        e = o["expiries"][0]; ratio = f"{e['put_call']:.2f}" if e.get("put_call") is not None else "veri yok"
+        s.append(f"En yakın büyük opsiyon vadesi {e['expiry']}: max pain ${e['max_pain']:,.0f}, put/call {ratio}. DVOL {dvol}.")
     return s
 
 async def price_structure(coin):
@@ -181,16 +223,24 @@ async def price_structure(coin):
 
 async def analysis(coin="BTC"):
     async def build():
-        (price, chg), der, fl, opt, hm, structure = await asyncio.gather(
-            price_changes(coin), deriv(coin), flows(coin), options(coin),
-            heatmap.model(coin, "24h"), price_structure(coin),
-        )
-        depth = await orderbook.latest(coin)
-        a = {"coin": coin, "generated_utc": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"), "price": price, "price_change_pct": chg,
-             "orderbook": {k: depth[k] for k in ("bands", "walls", "sources", "ts") if k in depth} if depth else None,
-             "price_structure": structure, "derivatives": der, "flows": fl, "coinbase_premium_pct": coinbase_premium(coin), "options": opt,
-             "heatmap_24h": {"estimated": True, "clusters": hm["clusters"], "price": hm["price"],
-                             "venues_used": hm["venues_used"], "generated_utc": hm["generated_utc"]}}
+        jobs = {"price": price_changes(coin), "derivatives": deriv(coin), "flows": flows(coin),
+                "options": options(coin), "heatmap": heatmap.model(coin,"24h"), "structure": price_structure(coin),
+                "depth": orderbook.latest(coin), "market24h": ticker24h(coin)}
+        values = await asyncio.gather(*(asyncio.wait_for(j,25) for j in jobs.values()),return_exceptions=True)
+        parts = dict(zip(jobs,values))
+        status = {k: "error" if isinstance(v,Exception) else "missing" if v is None else "available" for k,v in parts.items()}
+        parts = {k:v for k,v in parts.items() if v is not None and not isinstance(v,Exception)}
+        price,chg = parts.get("price",(None,{"1h":None,"4h":None,"24h":None}))
+        der = parts.get("derivatives",{"venues":{},"oi_total_usd":None,"oi_change_pct":{},"funding_ann_pct":None,"funding_8h_weighted":None})
+        fl = parts.get("flows",{w:{"liquidations":{"long":None,"short":None},"cvd":{},"whales":{},"coverage":{"sources":[],"expected_minutes":s//60}} for w,s in WIN.items()})
+        opt,hm,depth = parts.get("options"),parts.get("heatmap"),parts.get("depth")
+        a = {"coin":coin,"generated_utc":datetime.now(UTC).isoformat(),"price":price,"price_change_pct":chg,
+             "source_status":status,"market24h":parts.get("market24h"),
+             "orderbook":depth if depth and not depth.get("stale") else None,
+             "price_structure":parts.get("structure"),"derivatives":der,"flows":fl,"coinbase_premium_pct":coinbase_premium(coin),
+             "options":opt,"heatmap_24h":{**hm,"estimated":True} if hm else {"clusters":[],"venues_used":{},"price":None,"generated_utc":None,"estimated":True}}
+        if opt and opt.get("stale"): status["options"] = "stale"
+        if depth and depth.get("stale"): status["depth"] = "stale"
         a["summary"] = summarize(a)
         return a
     return await http.cached(f"analysis:{coin}", 30, build)

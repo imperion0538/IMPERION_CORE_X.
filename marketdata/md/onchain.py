@@ -5,13 +5,15 @@ Ethereum: public yürütme düğümünden son bloğun taban ücreti ve gaz dolul
 Diğer coinler için satır açılmaz.
 """
 import logging
+import asyncio
+import os
 from datetime import datetime, timezone
 
 from . import db, http
 
 log = logging.getLogger("onchain")
 UTC = timezone.utc
-ETH_RPCS = ("https://eth.llamarpc.com", "https://rpc.ankr.com/eth")
+ETH_RPCS = ("https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://eth.llamarpc.com")
 LIMITATIONS = [
     "Cüzdan etiketi, borsa net akışı ve kimliği bilinen transfer yoktur.",
     "Bitcoin alanı son görülen mempool işlemlerinin değeridir. Borsaya giriş veya çıkış değildir.",
@@ -112,14 +114,31 @@ async def asyncio_gather():
 
 async def _eth():
     body = {"jsonrpc": "2.0", "id": 1, "method": "eth_getBlockByNumber", "params": ["latest", False]}
-    last = None
-    for url in ETH_RPCS:
-        try:
-            payload = await http.post(url, body)
-            return {**parse_eth(payload.get("result")), "url": url}
-        except Exception as exc:
-            last = exc
-    raise last
+    configured = os.environ.get("ETH_RPC_URL")
+    urls = ([configured] if configured else []) + list(ETH_RPCS)
+    async def read(url):
+        payload = await asyncio.wait_for(http.post(url, body), 7)
+        block = payload.get("result")
+        result = parse_eth(block)
+        stamp = _hex_int(block.get("timestamp"))
+        if stamp is None or not 0 <= datetime.now(UTC).timestamp()-stamp <= 180:
+            raise ValueError("stale eth block")
+        # Configured URLs can contain credentials; never return them in public data.
+        return {**result, "block_utc": datetime.fromtimestamp(stamp, UTC).isoformat(),
+                "url": "configured Ethereum RPC" if url == configured else url}
+    tasks = [asyncio.create_task(read(url)) for url in urls]
+    try:
+        for task in asyncio.as_completed(tasks):
+            try:
+                return await task
+            except Exception:
+                continue
+        raise ValueError("all Ethereum RPC sources unavailable")
+    finally:
+        for task in tasks:
+            if not task.done(): task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
 
 
 async def _store(coin, data):

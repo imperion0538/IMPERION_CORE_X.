@@ -267,7 +267,7 @@ def render(c1, c4, analysis=None, heat=None, depth=None, now=None, coin="BTC"):
 
     # --- alt paneller
     d = (analysis or {}).get("derivatives", {})
-    fa = d.get("funding_ann_pct"); oic = (d.get("oi_change_pct") or {}).get("4h") or (d.get("oi_change_pct") or {}).get("1h")
+    fa = d.get("funding_ann_pct"); oic = (d.get("oi_change_pct") or {}).get("4h", (d.get("oi_change_pct") or {}).get("1h"))
     ls = ((d.get("venues") or {}).get("binance") or {}).get("ls_global")
     trend_txt = lambda r: {"yükseliş": ("Yükseliş yapısı", GREEN), "düşüş": ("Düşüş eğilimli", RED), "yatay": ("Yatay / belirsiz", SUB)}[r["structure"]["trend"]]
     r4, r1 = trend_txt(h4), trend_txt(h1)
@@ -351,4 +351,8 @@ async def build(coin="BTC"):
     from time import time
     now_ms = int(time() * 1000)
     c1, c4 = (binance_candles([row for row in rows if row[6] < now_ms]) for rows in (k1, k4))
+    for cs,step in ((c1,3600000),(c4,14400000)):
+        if len(cs)<50 or any(y[0]-x[0]!=step for x,y in zip(cs,cs[1:])):
+            raise ValueError("Missing closed candle history for technical card")
+    if d and d.get("stale"): d=None
     return render(c1, c4, a, h, d, coin=coin)

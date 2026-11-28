@@ -110,3 +110,19 @@ def test_byte_budget_retires_oldest_sealed_partitions_first():
     sizes = {0: 20, 15: 10, 30: 10, 45: 5}
     assert ingest.retire_partitions(sizes, now=53, retention=3600, byte_target=16) == [0, 15]
     assert ingest.retire_partitions(sizes, now=53, retention=3600, byte_target=2) == [0, 15, 30]
+
+
+@pytest.mark.asyncio
+async def test_live_derivative_upsert_preserves_each_field_clock(database):
+    from md.derivfeed import LIVE_UPSERT,overlay_live
+    from datetime import datetime,timezone
+    ts=datetime.now(timezone.utc).replace(second=0,microsecond=0)
+    async with database.acquire() as c:
+        await c.execute("INSERT INTO deriv_snap(ts,venue,coin,price,oi_usd,funding_8h,extra) VALUES($1,'fixture','BTC',100,200,.001,$2::jsonb)",
+                        ts,json.dumps({'_field_observed_epoch':{'price':100,'oi_usd':100,'funding_8h':100}}))
+        await c.executemany(LIVE_UPSERT,[(ts,'fixture','BTC',101,None,None,json.dumps({'_field_observed_epoch':{'price':999}}))])
+        r=await c.fetchrow("SELECT price,oi_usd,funding_8h,extra FROM deriv_snap WHERE venue='fixture'")
+    extra=json.loads(r['extra'])
+    assert extra['_field_observed_epoch']=={'price':999,'oi_usd':100,'funding_8h':100}
+    out=overlay_live({'fixture':{'price':r['price'],'oi_usd':r['oi_usd'],'funding_8h':r['funding_8h'],'age_seconds':1,**extra}}, {}, 'BTC',1000)
+    assert out['fixture']['price']==101 and out['fixture']['oi_usd'] is None

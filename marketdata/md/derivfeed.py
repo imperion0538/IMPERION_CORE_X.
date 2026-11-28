@@ -67,7 +67,8 @@ async def binance_oi():
         for coin in config.COINS:
             try:
                 row = await http.get(f"{BN}/fapi/v1/openInterest", {"symbol": coin + "USDT"})
-                mark = state.live_deriv.get(("binance", coin), {}).get("price")
+                mark_row = state.live_deriv.get(("binance", coin), {})
+                mark = mark_row.get("price") if 0 <= time.time()-mark_row.get("price_ts",0) <= 180 else None
                 if mark and row.get("openInterest") is not None:
                     state.note_deriv("binance", coin, oi_usd=float(row["openInterest"]) * float(mark), transport="rest")
             except Exception as exc:
@@ -135,33 +136,44 @@ async def hyperliquid_ctx():
 
 
 def overlay_live(venues, live, coin, now):
-    """Taze soket alanını REST satırının üstüne koyar. Bayat veya boş alan DB değerini silmez."""
-    merged = {k: dict(v) for k, v in venues.items()}
-    for (venue, name), row in live.items():
-        if name != coin:
-            continue
-        current = merged.get(venue, {"snapshot_utc": None, "age_seconds": 9999, "price": None, "oi_usd": None, "funding_8h": None})
-        ages = []
-        for field, ts_key, transport_key in (
-            ("price", "price_ts", "price_transport"),
-            ("oi_usd", "oi_ts", "oi_transport"),
-            ("funding_8h", "funding_ts", "funding_transport"),
-        ):
+    """Freshness is per field: a price update never refreshes old OI/funding."""
+    merged = {k:dict(v) for k,v in venues.items()}
+    for venue in set(merged) | {v for v,c in live if c == coin}:
+        row = live.get((venue,coin),{})
+        current = merged.get(venue,{"snapshot_utc":None,"age_seconds":9999,"price":None,"oi_usd":None,"funding_8h":None})
+        epochs = current.get("_field_observed_epoch") or {}
+        ages = {}
+        has_live = False
+        for field,ts_key,transport_key in (("price","price_ts","price_transport"),("oi_usd","oi_ts","oi_transport"),("funding_8h","funding_ts","funding_transport")):
+            observed = epochs.get(field)
+            age = now-observed if isinstance(observed,(int,float)) else current["age_seconds"]
             ts = row.get(ts_key)
-            if row.get(field) is None or ts is None or now - ts > 180:
-                continue
-            current[field] = row[field]
-            current[transport_key] = row.get(transport_key)
-            ages.append(now - ts)
-        if not ages:
-            continue
-        current["age_seconds"] = int(max(ages))
-        current["snapshot_utc"] = datetime.fromtimestamp(now - min(ages), UTC).isoformat()
-        current["live"] = True
-        if row.get("extra"):
-            current.update({k: v for k, v in row["extra"].items() if v is not None})
+            if row.get(field) is not None and ts is not None and 0 <= now-ts <= 180:
+                current[field] = row[field]; current[transport_key] = row.get(transport_key)
+                age = now-ts; has_live = True
+            if current.get(field) is not None:
+                ages[field] = age
+                if not 0 <= age <= 420: current[field] = None
+        present = [ages[k] for k in ages if current.get(k) is not None]
+        if not present:
+            merged.pop(venue,None); continue
+        current["field_age_seconds"] = ages
+        current["age_seconds"] = int(max(present))
+        current["snapshot_utc"] = datetime.fromtimestamp(now-min(present),UTC).isoformat()
+        current["live"] = has_live
+        if has_live and row.get("extra"):
+            current.update({k:v for k,v in row["extra"].items() if v is not None})
         merged[venue] = current
     return merged
+
+
+LIVE_UPSERT = """INSERT INTO deriv_snap (ts, venue, coin, price, oi_usd, funding_8h, extra)
+                       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)
+                       ON CONFLICT (coin, venue, ts) DO UPDATE SET
+                         price=COALESCE(EXCLUDED.price, deriv_snap.price),
+                         oi_usd=COALESCE(EXCLUDED.oi_usd, deriv_snap.oi_usd),
+                         funding_8h=COALESCE(EXCLUDED.funding_8h, deriv_snap.funding_8h),
+                         extra=(deriv_snap.extra || EXCLUDED.extra) || jsonb_build_object('_field_observed_epoch', COALESCE(deriv_snap.extra->'_field_observed_epoch','{}'::jsonb) || (EXCLUDED.extra->'_field_observed_epoch'))"""
 
 
 async def persist_live():
@@ -177,20 +189,15 @@ async def persist_live():
             if row.get("price") is None and row.get("oi_usd") is None and row.get("funding_8h") is None:
                 continue
             extra = dict(row.get("extra") or {})
+            extra["_field_observed_epoch"] = {field:row[tskey] for field,tskey in (("price","price_ts"),("oi_usd","oi_ts"),("funding_8h","funding_ts")) if row.get(tskey) and 0 <= now-row[tskey] <= 180}
             extra["transport"] = row.get("oi_transport") or row.get("funding_transport") or row.get("price_transport")
-            rows.append((ts, venue, coin, row.get("price"), row.get("oi_usd"), row.get("funding_8h"), json.dumps(extra)))
+            rows.append((ts, venue, coin, *(row.get(field) if field in extra["_field_observed_epoch"] else None for field in ("price","oi_usd","funding_8h")), json.dumps(extra)))
         if not rows or db.pool is None:
             continue
         try:
             async with db.pool.acquire() as conn:
                 await conn.executemany(
-                    """INSERT INTO deriv_snap (ts, venue, coin, price, oi_usd, funding_8h, extra)
-                       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)
-                       ON CONFLICT (coin, venue, ts) DO UPDATE SET
-                         price=COALESCE(EXCLUDED.price, deriv_snap.price),
-                         oi_usd=COALESCE(EXCLUDED.oi_usd, deriv_snap.oi_usd),
-                         funding_8h=COALESCE(EXCLUDED.funding_8h, deriv_snap.funding_8h),
-                         extra=deriv_snap.extra || EXCLUDED.extra""", rows)
+                    LIVE_UPSERT, rows)
         except Exception as exc:
             log.warning("canlı türev yazılamadı: %s", type(exc).__name__)
 

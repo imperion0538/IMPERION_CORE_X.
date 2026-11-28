@@ -1,7 +1,7 @@
 """HTTP API: Claude ve diğer istemciler için. /health dışındaki uçlar X-API-Key ister."""
 import hmac, json, math, time
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timezone, timedelta
 from aiohttp import web
 from pathlib import Path
 from . import advanced, analysis, card4k, charts, config, db, heatmap, http, orderbook, state, whales as whale_flow, reports, research, scoring, macro
@@ -197,9 +197,10 @@ async def opts(req): return j(await analysis.options(_coin(req)))
 async def alts(req): return j(await analysis.alts(req.query.get("base", "BTC").upper()))
 async def cvd(req):
     secs = {"1h": 3600, "4h": 14400, "24h": 86400, "7d": 604800}.get(_win(req), 86400)
+    end = datetime.now(timezone.utc).replace(second=0,microsecond=0)
     async with db.pool.acquire() as c:
-        rows = await c.fetch("SELECT date_trunc('hour', ts) h, market, sum(buy_usd) b, sum(sell_usd) s, avg(close) px FROM trades_1m WHERE coin=$1 AND ts > now() - $2::interval GROUP BY 1, 2 ORDER BY 1",
-                             _coin(req), timedelta(seconds=secs))
+        rows = await c.fetch("SELECT date_trunc('hour', ts) h, market, sum(buy_usd) b, sum(sell_usd) s, avg(close) px FROM trades_1m WHERE coin=$1 AND ts >= $2 AND ts < $3 GROUP BY 1, 2 ORDER BY 1",
+                             _coin(req), end-timedelta(seconds=secs), end)
     return j([{"hour": r["h"], "market": r["market"], "buy_usd": r["b"], "sell_usd": r["s"], "delta": r["b"] - r["s"], "avg_price": r["px"]} for r in rows])
 
 PANEL = Path(__file__).with_name("static") / "panel.html"
@@ -212,7 +213,7 @@ def _hours(req, d=4, mx=720):
         return d
 
 
-async def panel(req): return web.FileResponse(PANEL, headers={"Cache-Control": "no-cache"})
+async def panel(req): return web.FileResponse(PANEL, headers={"Cache-Control": "no-store, max-age=0"})
 async def research_panel(req):
     return web.FileResponse(PANEL.with_name("panel-research.html"), headers={"Cache-Control": "no-cache"})
 
@@ -287,7 +288,10 @@ async def research_png(req):
 
 
 async def card4k_png(req):
-    return web.Response(body=await card4k.build(_coin(req)), content_type="image/png")
+    try:
+        return web.Response(body=await card4k.build(_coin(req)), content_type="image/png")
+    except Exception:
+        return web.json_response({"error":"Technical card source unavailable or closed candle history incomplete"},status=503)
 
 async def db_conns(req):
     return j({"self": db.APP_NAME, "connections": await db.connections()})
