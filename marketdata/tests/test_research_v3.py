@@ -145,7 +145,7 @@ async def test_store_immutable_idempotent_and_writer_guard(monkeypatch):
         now = datetime.now(timezone.utc)
         doc = {'id': 'fixture-hash', 'coin': 'BTC', 'generated_utc': now.isoformat(), 'decision': 'BEKLE',
                'layers': {'regime': {'regime': 'range'}}, 'scenarios': [scenario()],
-               'cost_assumptions': {'fee_bps': 5, 'slippage_bps': 5}}
+               'cost_assumptions': {'fee_bps': 5, 'slippage_bps': 5}, 'numeric_edge_cases': [-0.0, 1e20, 1e-20]}
         doc['id'] = e.digest({k:v for k,v in doc.items() if k != 'id'})
         await research_store.save(doc); await research_store.save(doc)
         assert len(await research_store.history('BTC')) == 1

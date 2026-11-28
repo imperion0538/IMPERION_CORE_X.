@@ -195,3 +195,6 @@ Dossiers are content-addressed and immutable against UPDATE. Full snapshots are 
 | `OPENAI_API_KEY`, `RESEARCH_LLM_MODEL` | Optional OpenAI language synthesis; absent means deterministic research. Only computed facts are submitted; schema/evidence references are checked, numeric generated prose is rejected, failures fall back. Model wording is unverified and cannot change the decision. No key is exposed in API output. |
 
 Automatic unlock/listing collection and independently verified exchange address labels require a separately selected licensed provider. They are not advertised as running merely because an adapter exists. Model access likewise requires user-provided credentials; no fabricated events, addresses, probabilities or historical outcomes are inserted.
+
+### Archive integrity revision 3.0.1
+Full dossiers now store original serialized JSON as TEXT alongside JSONB query fields. Reads verify the SHA-256 against that original payload, preserving negative zero/exponent number representations. Initial v3.0.0 JSONB-only records are retained but excluded from the verified history list; direct lookup labels them `legacy_jsonb_only`. A partial unique index permits one verified hourly replacement without modifying the legacy record.

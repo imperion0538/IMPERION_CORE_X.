@@ -29,9 +29,9 @@ async def save(doc):
     content = json.dumps(doc, allow_nan=False)
     # One full dossier / coin / hour. API output itself can refresh independently.
     async with db.pool.acquire() as c, c.transaction():
-        inserted = await c.fetchval('''INSERT INTO research_dossiers(id,coin,ts,bucket,data)
-            VALUES($1,$2,$3,date_trunc('hour',$3::timestamptz),$4::jsonb)
-            ON CONFLICT DO NOTHING RETURNING id''', doc['id'], doc['coin'], ts, content)
+        inserted = await c.fetchval('''INSERT INTO research_dossiers(id,coin,ts,bucket,data,payload)
+            VALUES($1,$2,$3,date_trunc('hour',$3::timestamptz),$4::jsonb,$5::text)
+            ON CONFLICT DO NOTHING RETURNING id''', doc['id'], doc['coin'], ts, content, content)
         if inserted:
             for s in doc['scenarios']:
                 scenario = {**s, 'regime': doc['layers']['regime'].get('regime'), **doc['cost_assumptions']}
@@ -46,9 +46,15 @@ async def save(doc):
 async def history(coin, identity=None):
     async with db.pool.acquire() as c:
         if identity:
-            row = await c.fetchrow('SELECT data FROM research_dossiers WHERE coin=$1 AND id=$2', coin, identity)
-            return json.loads(row['data']) if row else None
-        rows = await c.fetch('SELECT id,ts,data->>\'decision\' decision FROM research_dossiers WHERE coin=$1 ORDER BY ts DESC LIMIT 48', coin)
+            row = await c.fetchrow('SELECT data,payload FROM research_dossiers WHERE coin=$1 AND id=$2', coin, identity)
+            if not row: return None
+            if row['payload'] is None:
+                return {'id': identity, 'archive_integrity': 'legacy_jsonb_only', 'document': json.loads(row['data'])}
+            doc = json.loads(row['payload'])
+            if doc['id'] != engine.digest({k:v for k,v in doc.items() if k != 'id'}):
+                raise ValueError('Archived dossier hash mismatch')
+            return doc
+        rows = await c.fetch('SELECT id,ts,data->>\'decision\' decision FROM research_dossiers WHERE coin=$1 AND payload IS NOT NULL ORDER BY ts DESC LIMIT 48', coin)
     return [{'id': r['id'], 'generated_utc': r['ts'].isoformat(), 'decision': r['decision']} for r in rows]
 
 

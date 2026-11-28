@@ -101,6 +101,9 @@ CREATE INDEX IF NOT EXISTS onchain_snap_ts ON onchain_snap (ts DESC);
 CREATE TABLE IF NOT EXISTS research_dossiers (
  id TEXT PRIMARY KEY,coin TEXT NOT NULL,ts TIMESTAMPTZ NOT NULL,bucket TIMESTAMPTZ NOT NULL,data JSONB NOT NULL,
  UNIQUE(coin,bucket));
+ALTER TABLE research_dossiers ADD COLUMN IF NOT EXISTS payload TEXT;
+ALTER TABLE research_dossiers DROP CONSTRAINT IF EXISTS research_dossiers_coin_bucket_key;
+CREATE UNIQUE INDEX IF NOT EXISTS research_dossiers_payload_bucket ON research_dossiers(coin,bucket) WHERE payload IS NOT NULL;
 CREATE INDEX IF NOT EXISTS research_dossiers_coin_ts ON research_dossiers(coin,ts DESC);
 CREATE TABLE IF NOT EXISTS research_scenarios (
  id TEXT PRIMARY KEY,dossier_id TEXT NOT NULL REFERENCES research_dossiers(id) ON DELETE CASCADE,

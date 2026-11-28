@@ -43,7 +43,7 @@ async def health(req):
     stale = [name for name, h in state.stream_health.items()
              if name != "binance_liq" and now - h["last_msg"] > (420 if name == "rest_snapshots" else 120)]
     data_status = "starting" if not state.stream_health else "degraded" if stale else "active"
-    return j({"status": "ok", "version": "3.0.0", "data_status": data_status, "ingest_queue": ingest.QUEUE.qsize(),
+    return j({"status": "ok", "version": "3.0.1", "data_status": data_status, "ingest_queue": ingest.QUEUE.qsize(),
               "ingestion": dict(quality.counters), "stale_streams": stale, "streams": {n: {"age_s": int(now - h["last_msg"]), "reconnects": h["reconnects"], "msgs": h["msgs"]} for n, h in state.stream_health.items()}})
 
 

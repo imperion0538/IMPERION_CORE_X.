@@ -4,7 +4,7 @@ import json
 import math
 import statistics as st
 
-VERSION = '3.0.0'
+VERSION = '3.0.1'
 HORIZONS = (900, 3600, 14400, 86400)
 
 
