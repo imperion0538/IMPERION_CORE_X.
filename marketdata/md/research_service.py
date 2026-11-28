@@ -16,6 +16,15 @@ async def generate(coin):
         # Existing generated report carries raw closed bars; reuse rather than refetch.
         frame = report.get('timeframes', {}).get('15m') or {}
         rows = frame.get('candles') or []
+        # Reuse the full cached candle frame, not the display's last-100-bar excerpt.
+        # This supplies a complete previous UTC session even late in the current day.
+        try:
+            full = await asyncio.wait_for(candles.load(coin, '15m', 300), 12)
+            rows = full['rows']
+            frame = {**frame, 'source': full['source'], 'gaps': full['gaps'],
+                     'closed_utc': datetime.fromtimestamp(rows[-1]['close_ts'], timezone.utc).isoformat()}
+        except Exception:
+            pass
         jobs = {c: candles.load(c, '1h', 180) for c in set(config.COINS) | {'BTC', 'ETH'}}
         values = await asyncio.gather(*(asyncio.wait_for(j, 12) for j in jobs.values()), return_exceptions=True)
         aligned = {c: v for c, v in zip(jobs, values) if isinstance(v, dict)}
