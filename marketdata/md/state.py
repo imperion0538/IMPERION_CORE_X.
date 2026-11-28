@@ -1,5 +1,6 @@
 """Süreç içindeki son işlem fiyatı, türev katmanı ve WebSocket bağlantı sağlığı."""
 import time
+import math
 
 last_price = {}
 stream_health = {}
@@ -15,6 +16,9 @@ def touch(stream: str):
 def note_deriv(venue, coin, *, price=None, oi_usd=None, funding_8h=None, transport="websocket", extra=None, now=None):
     """Alan bazında yazar. Eksik alan, daha önce gelen değeri silmez."""
     now = time.time() if now is None else now
+    for field,value in (("price",price),("oi_usd",oi_usd),("funding_8h",funding_8h)):
+        if value is not None and (not math.isfinite(float(value)) or (field == "price" and float(value) <= 0) or (field == "oi_usd" and float(value) < 0)):
+            raise ValueError("invalid derivative field")
     row = live_deriv.setdefault((venue, coin), {})
     if price is not None:
         row["price"] = float(price)

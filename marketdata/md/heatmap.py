@@ -21,7 +21,7 @@ async def _klines(coin, interval, start_ms):
         out += k
         if len(k) < 1500: break
         cur = k[-1][0] + 1
-    return {int(x[0]): (float(x[2]), float(x[3]), float(x[4])) for x in out}
+    return {int(x[0]): (float(x[2]), float(x[3]), float(x[4])) for x in out if int(x[6]) < time.time()*1000}
 
 async def _oi_binance(coin, interval, start_ms):
     out, end = {}, int(time.time() * 1000)

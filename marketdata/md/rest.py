@@ -105,7 +105,9 @@ async def poll_snapshots():
         for c in config.COINS:
             res = await asyncio.gather(*[_safe(f"{v} {c}", f(c)) for v, f in SNAPS.items()])
             for v, r in zip(SNAPS, res):
-                if r: rows.append((ts, v, c, r[0], r[1], r[2], json.dumps(r[3])))
+                if r:
+                    extra = {**r[3], "_field_observed_epoch": {k:time.time() for k,value in zip(("price","oi_usd","funding_8h"),r[:3]) if value is not None}}
+                    rows.append((ts, v, c, r[0], r[1], r[2], json.dumps(extra)))
         if rows:
             async with db.pool.acquire() as cn:
                 await cn.executemany("INSERT INTO deriv_snap (ts, venue, coin, price, oi_usd, funding_8h, extra) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb) "
@@ -152,7 +154,7 @@ async def options_summary(c):
     now_ms = int(time.time() * 1000)
     dv = (await http.get("https://www.deribit.com/api/v2/public/get_volatility_index_data",
                          {"currency": c, "start_timestamp": now_ms - 2 * 86400000, "end_timestamp": now_ms, "resolution": 3600}))["result"]["data"]
-    return {"index": idx, "oi_usd": (tc + tp) * idx, "put_call": tp / max(1e-9, tc), "dvol": dv[-1][4] if dv else None,
+    return {"index": idx, "oi_usd": (tc + tp) * idx, "put_call": tp / tc if tc else None, "dvol": dv[-1][4] if dv else None,
             "dvol_24h_ago": (dv[-25][4] if len(dv) > 25 else dv[0][4]) if dv else None, "expiries": exps, "exchange_greeks": [g for g in exchange_greeks if g and g["greeks"]],
             "greeks_model": "Black-76 using Deribit mark IV and forward",
             "gex_method": "Gamma × base OI × index² × 1%; signed proxy assumes calls positive and puts negative. Dealer positions are unknown."}

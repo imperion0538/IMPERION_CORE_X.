@@ -59,7 +59,7 @@ def expiry_metrics(rows, spot, seconds):
     pain = min(curve, key=lambda x: x["intrinsic_payout_usd"])
     return {
         "oi_usd": total * spot, "call_oi": call_oi, "put_oi": put_oi,
-        "put_call": put_oi / max(1e-9, call_oi),
+        "put_call": put_oi / call_oi if call_oi else None,
         "max_pain": pain["strike"], "max_pain_payout_usd": pain["intrinsic_payout_usd"],
         "max_pain_distance_pct": (pain["strike"] / spot - 1) * 100,
         "payout_at_index_usd": payout(spot),

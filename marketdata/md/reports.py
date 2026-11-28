@@ -26,6 +26,10 @@ async def generate_report(coin="BTC", focus="whale_liquidity", window="15m", min
     sources = {name: "available" if isinstance(item, dict) else
                "error" if isinstance(item, Exception) else "missing" for name, item in zip(names, results)}
     a, hm, depth, flow = (item if isinstance(item, dict) else {} for item in results)
+    if depth.get("stale"):
+        sources["orderbook"] = "stale"; depth = {}
+    if any(v != "available" for v in a.get("source_status", {}).values()):
+        sources["analysis"] = "partial"
     f4 = a.get("flows", {}).get("4h", {})
     result = {
         "coin": coin, "focus": focus, "generated_utc": datetime.now(UTC).isoformat(),
