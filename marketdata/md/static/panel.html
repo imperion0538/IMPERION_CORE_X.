@@ -120,7 +120,7 @@ async function load(){if(Date.now()<rateUntil)return;if(busy){queued=true;return
 let currentDetail=null;
 const pageTitles={overview:'MARKET INTELLIGENCE',sentiment:'MARKET SENTIMENT',signals:'AI SIGNALS / MARKET STRUCTURE',candles:'PRICE CHART',heat:'LIQUIDATION HEATMAP',onchain:'ON-CHAIN FLOW',book:'ORDER BOOK',derivatives:'DERIVATIVES',flow:'ORDER FLOW',options:'OPTIONS FLOW',whales:'WHALE ACTIVITY',correlation:'CORRELATION',risk:'RISK ENGINE',anomaly:'ANOMALY DETECTION',trades:'TRADE FEED',health:'SYSTEM HEALTH',all:'ANALYTICS',portfolio:'PORTFOLIO',terminal:'TRADE TERMINAL',alerts:'ALERTS'};
 const arr=x=>Array.isArray(x)?x:[],entries=x=>x&&typeof x==='object'&&!Array.isArray(x)?Object.entries(x):[],exact=v=>num(v)?'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—',rate=v=>pct(num(v)?v*100:null);
-function utc(v){if(typeof v==='string'&&/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(v))v=v.replace(' ','T')+'Z';return dt(v)}
+function utc(v){if(typeof v==='string'&&/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?$/.test(v))v=v.replace(' ','T')+'Z';return dt(v)}
 function card(title,content,width=''){const box=el('section','detail-card '+width),head=el('h3','',title),b=el('div','detail-card-content');b.append(...(Array.isArray(content)?content:[content]));box.append(head,b);return box}
 function note(s){return el('p','detail-note',s)}
 function absent(s='Veri henüz mevcut değil.'){return el('div','detail-empty',s)}

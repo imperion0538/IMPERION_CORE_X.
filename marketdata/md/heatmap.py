@@ -66,7 +66,7 @@ async def model(coin="BTC", window="24h"):
         series = {"binance": bn, "bybit": by, "okx": ok}
         ref, bins, used = simulate(prices, series, rng)
         return {"coin": coin, "window": window, "price": ref, "interval": interval, "venues_used": {v: k for v, k in used.items() if k},
-                "bins": bins, "clusters": clusters(bins, ref), "generated_utc": datetime.now(UTC).strftime("%Y-%m-%d %H:%M"),
+                "bins": bins, "clusters": clusters(bins, ref), "generated_utc": datetime.now(UTC).isoformat(),
                 "kind": "assumed_leverage_model", "not_exchange_liquidations": True}
     return await http.cached(f"heat:{coin}:{window}", 120, build)
 

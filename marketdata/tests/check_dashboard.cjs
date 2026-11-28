@@ -27,7 +27,8 @@ async function check(mode){
  Object.defineProperty(w.HTMLElement.prototype,'clientHeight',{get(){return this.id==='viewport'?864:140}});
  w.setInterval=()=>0;
  w.fetch=async url=>{if(mode==='offline')throw Error('fixture offline');const u=new URL(url,w.location);const key=u.pathname==='/health'?'health':u.pathname.replace('/api/','');const mapped=key==='whale-flow'?'whale':key;return {ok:true,status:200,json:async()=>structuredClone(fixtures[key]??fixtures[mapped]??{}),headers:{get:()=>null}}};
- w.eval(source+';window.__panelTest={openDetail,closeDetail,render,getSnapshot:()=>snapshot};');await new Promise(r=>setTimeout(r,30));
+ w.eval(source+';window.__panelTest={openDetail,closeDetail,render,utc,getSnapshot:()=>snapshot};');await new Promise(r=>setTimeout(r,30));
+ assert.equal(w.__panelTest.utc('2026-11-28 20:39'),'20:39:00');
  assert.equal(w.document.querySelectorAll('.nav button').length,14);
  assert.equal(w.document.querySelectorAll('#tiles .tile').length,14);
  assert.equal(w.document.querySelectorAll('body > a').length,0,'no floating link over the original dashboard');
