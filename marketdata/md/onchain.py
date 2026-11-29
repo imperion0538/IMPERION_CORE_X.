@@ -7,6 +7,7 @@ Diğer coinler için satır açılmaz.
 import logging
 import asyncio
 import os
+import math
 from datetime import datetime, timezone
 
 from . import db, http
@@ -24,13 +25,19 @@ LIMITATIONS = [
 def _num(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
 
 
 def _hex_int(value):
     if not isinstance(value, str) or not value.startswith("0x"):
         return None
     try:
+        if not value[2:] or any(c not in "0123456789abcdefABCDEF" for c in value[2:]):
+            return None
         return int(value, 16)
     except ValueError:
         return None
@@ -39,14 +46,18 @@ def _hex_int(value):
 def parse_btc(fees, mempool, recent):
     if not isinstance(fees, dict) or not isinstance(mempool, dict):
         raise ValueError("btc feed shape")
+    core = [_num(mempool.get("count")), _num(mempool.get("vsize")), _num(fees.get("fastestFee"))]
+    if all(value is None for value in core):
+        raise ValueError("btc feed empty")
     values = []
     count = 0
     if isinstance(recent, list):
         count = len(recent)
         for row in recent:
             if isinstance(row, dict) and _num(row.get("value")) is not None:
-                values.append(row["value"])
-    return {"status": "available", "chain": "bitcoin", "source": "mempool.space",
+                values.append(_num(row["value"]))
+    complete = all(value is not None for value in core) and isinstance(recent, list) and len(values) == count
+    return {"status": "available" if complete else "partial", "chain": "bitcoin", "source": "mempool.space",
             "url": "https://mempool.space/",
             "unconfirmed_count": _num(mempool.get("count")),
             "unconfirmed_vsize": _num(mempool.get("vsize")),
@@ -62,8 +73,8 @@ def parse_eth(block):
     used, limit = _hex_int(block.get("gasUsed")), _hex_int(block.get("gasLimit"))
     base = _hex_int(block.get("baseFeePerGas"))
     number = _hex_int(block.get("number"))
-    if base is None and used is None:
-        raise ValueError("eth block empty")
+    if number is None or base is None or used is None or limit is None or limit <= 0 or used > limit:
+        raise ValueError("eth block invalid")
     return {"status": "available", "chain": "ethereum", "source": "execution-rpc",
             "block": number, "base_fee_gwei": base / 1e9 if base is not None else None,
             "gas_used_ratio": used / limit if used is not None and limit else None,
@@ -75,7 +86,7 @@ def change(current, previous):
         return {}
     out = {}
     for key in ("unconfirmed_count", "unconfirmed_vsize", "fastest_fee", "recent_value_btc", "base_fee_gwei", "gas_used_ratio"):
-        now, before = current.get(key), previous.get(key)
+        now, before = _num(current.get(key)), _num(previous.get(key))
         if now is None or before is None:
             continue
         out[key] = now - before
@@ -101,15 +112,17 @@ def headline(coin, current, delta):
 
 async def _btc():
     fees, mempool, recent = await asyncio_gather()
-    return parse_btc(fees, mempool, recent)
+    return parse_btc(fees if isinstance(fees, dict) else {},
+                     mempool if isinstance(mempool, dict) else {},
+                     recent if isinstance(recent, list) else None)
 
 
 async def asyncio_gather():
     import asyncio
-    return await asyncio.gather(
-        http.get("https://mempool.space/api/v1/fees/recommended"),
-        http.get("https://mempool.space/api/mempool"),
-        http.get("https://mempool.space/api/mempool/recent"))
+    urls = ("https://mempool.space/api/v1/fees/recommended",
+            "https://mempool.space/api/mempool", "https://mempool.space/api/mempool/recent")
+    return await asyncio.gather(*(asyncio.wait_for(http.get(url), 8) for url in urls),
+                                return_exceptions=True)
 
 
 async def _eth():
@@ -148,17 +161,18 @@ async def _store(coin, data):
         await conn.execute(
             """INSERT INTO onchain_snap (ts, coin, chain, data) VALUES ($1,$2,$3,$4::jsonb)
                ON CONFLICT (coin, ts) DO UPDATE SET chain=EXCLUDED.chain, data=EXCLUDED.data""",
-            ts, coin, data["chain"], json.dumps(data))
+            ts, coin, data["chain"], json.dumps(data, allow_nan=False))
 
 
 async def poll():
     import asyncio
+    async def collect(coin, fetch):
+        try:
+            await _store(coin, await asyncio.wait_for(fetch(), 12))
+        except Exception as exc:
+            log.warning("onchain %s: %s", coin, type(exc).__name__)
     while True:
-        for coin, fetch in (("BTC", _btc), ("ETH", _eth)):
-            try:
-                await _store(coin, await fetch())
-            except Exception as exc:
-                log.warning("onchain %s: %s", coin, type(exc).__name__)
+        await asyncio.gather(collect("BTC", _btc), collect("ETH", _eth))
         await asyncio.sleep(60)
 
 
@@ -178,9 +192,13 @@ async def latest(coin):
     import json
     current = json.loads(rows[0]["data"])
     previous = json.loads(rows[1]["data"]) if len(rows) > 1 else None
-    delta = change(current, previous)
-    age = max(0, (datetime.now(UTC) - rows[0]["ts"]).total_seconds())
-    return {"coin": coin, "status": "available" if age <= 180 else "stale", "age_seconds": age,
+    age = (datetime.now(UTC) - rows[0]["ts"]).total_seconds()
+    fresh = 0 <= age <= 180
+    interval = (rows[0]["ts"] - rows[1]["ts"]).total_seconds() if len(rows) > 1 else None
+    delta = change(current, previous) if fresh and interval is not None and 0 < interval <= 120 else {}
+    status = current.get("status", "unavailable") if fresh else "stale"
+    return {"coin": coin, "status": status, "age_seconds": age,
+            "comparison_elapsed_seconds": interval if delta else None,
             "snapshot_utc": rows[0]["ts"].isoformat(), "current": current, "change": delta,
-            "headline": headline(coin, current, delta), "limitations": LIMITATIONS,
+            "headline": headline(coin, current, delta) if fresh else None, "limitations": LIMITATIONS,
             "signal": None, "automatic_execution": False}
