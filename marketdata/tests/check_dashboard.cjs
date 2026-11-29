@@ -39,6 +39,8 @@ async function check(mode){
   assert(w.document.getElementById('heat').querySelector('canvas'));
   if(!process.env.DASHBOARD_OBSERVED_FIXTURE)assert(w.document.getElementById('overview').textContent.includes('110'));
   if(w.__panelTest.getSnapshot().analysis.options)w.__panelTest.getSnapshot().analysis.options.stale=true;w.__panelTest.getSnapshot().depth.stale=true;w.__panelTest.render();
+  w.__panelTest.openDetail('options');assert(w.document.getElementById('detailbody').textContent.includes('Opsiyon snapshot eski'));w.__panelTest.closeDetail();
+  const snap=w.__panelTest.getSnapshot();snap.intelligence={assessment:{state:'ÇELİŞKİLER VAR',observations:['Test gözlemi'],counter_evidence:['Spot/vadeli ters yön'],blockers:[]},timeframes:{}};w.__panelTest.render();assert(w.document.getElementById('signals').textContent.includes('ÇELİŞKİLER VAR'));w.__panelTest.openDetail('signals');assert(w.document.getElementById('detailbody').textContent.includes('Spot/vadeli ters yön'));w.__panelTest.closeDetail();
   if(!process.env.DASHBOARD_OBSERVED_FIXTURE)assert(!w.document.getElementById('book').textContent.includes('2,000'));
  }
  assert.deepEqual(errors,[],mode+' runtime errors');

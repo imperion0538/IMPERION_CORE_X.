@@ -1,5 +1,5 @@
 """Periyodik REST toplayıcılar: OI, funding, long/short, opsiyonlar; dakikalık kovaları veritabanına yazar."""
-import asyncio, collections, json, logging, time
+import asyncio, collections, json, logging, math, time
 from datetime import datetime, timezone
 from . import config, db, http, option_metrics, state, macro
 
@@ -117,6 +117,26 @@ async def poll_snapshots():
                                                   "connected": bool(rows), "reconnects": 0, "msgs": len(rows)}
         await asyncio.sleep(300 - time.time() % 300 + 5)
 
+def volatility_snapshot(rows, now_ms):
+    values = {}
+    for row in rows or []:
+        try:
+            ts, value = int(row[0]), float(row[4])
+        except (ValueError, TypeError, IndexError, OverflowError):
+            continue
+        if 0 <= ts <= now_ms and math.isfinite(value) and value >= 0:
+            values[ts] = value
+    if not values:
+        return {"dvol": None, "dvol_24h_ago": None, "dvol_status": "unavailable", "dvol_timestamp_ms": None}
+    latest = max(values)
+    if now_ms - latest > 7200000:
+        return {"dvol": None, "dvol_24h_ago": None, "dvol_status": "stale", "dvol_timestamp_ms": latest}
+    target = latest - 86400000
+    prior = max((ts for ts in values if target-3600000 <= ts <= target), default=None)
+    return {"dvol": values[latest], "dvol_24h_ago": values.get(prior),
+            "dvol_status": "available", "dvol_timestamp_ms": latest}
+
+
 async def options_summary(c):
     idx = (await http.get("https://www.deribit.com/api/v2/public/get_index_price", {"index_name": f"{c.lower()}_usd"}))["result"]["index_price"]
     bs = (await http.get("https://www.deribit.com/api/v2/public/get_book_summary_by_currency", {"currency": c, "kind": "option"}))["result"]
@@ -152,10 +172,11 @@ async def options_summary(c):
         exchange_greeks.append(await _safe("Deribit ticker", ticker(row)))
         await asyncio.sleep(1.0)  # Deribit genel uçları için istek sınırına takılmamak üzere
     now_ms = int(time.time() * 1000)
-    dv = (await http.get("https://www.deribit.com/api/v2/public/get_volatility_index_data",
-                         {"currency": c, "start_timestamp": now_ms - 2 * 86400000, "end_timestamp": now_ms, "resolution": 3600}))["result"]["data"]
-    return {"index": idx, "oi_usd": (tc + tp) * idx, "put_call": tp / tc if tc else None, "dvol": dv[-1][4] if dv else None,
-            "dvol_24h_ago": (dv[-25][4] if len(dv) > 25 else dv[0][4]) if dv else None, "expiries": exps, "exchange_greeks": [g for g in exchange_greeks if g and g["greeks"]],
+    dv = await _safe("Deribit DVOL", http.get("https://www.deribit.com/api/v2/public/get_volatility_index_data",
+                         {"currency": c, "start_timestamp": now_ms - 2 * 86400000, "end_timestamp": now_ms, "resolution": 3600}))
+    volatility = volatility_snapshot((dv or {}).get("result", {}).get("data", []), now_ms)
+    return {"index": idx, "oi_usd": (tc + tp) * idx, "put_call": tp / tc if tc else None,
+            **volatility, "expiries": exps, "exchange_greeks": [g for g in exchange_greeks if g and g["greeks"]],
             "greeks_model": "Black-76 using Deribit mark IV and forward",
             "gex_method": "Gamma × base OI × index² × 1%; signed proxy assumes calls positive and puts negative. Dealer positions are unknown."}
 
