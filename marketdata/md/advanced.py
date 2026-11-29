@@ -29,9 +29,9 @@ def anomaly(history, latest):
 
 def cascade(price, clusters, funding, cvd, liquidation, coverage, venues):
     """Heuristic stress index, not a probability. Fail closed on missing inputs."""
-    p, f, d, l = map(number, (price, funding, cvd, liquidation))
+    p, f, d, l, coverage = map(number, (price, funding, cvd, liquidation, coverage))
     if (p is None or p <= 0 or f is None or d is None or l is None or l < 0
-            or coverage < .8 or not venues):
+            or coverage is None or not .8 <= coverage <= 1 or not venues):
         return {"status": "insufficient_data", "score": None, "level": None}
     proximity = 0.0
     for c in clusters:

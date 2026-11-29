@@ -30,3 +30,10 @@ def test_anomaly_does_not_use_current_bucket():
     assert anomaly([1,2],100)["z"] is None
     assert anomaly([1]*12,100)["z"] is None
     assert anomaly(list(range(12)),100)["anomalous"]
+
+
+def test_invalid_coverage_cannot_produce_low_risk():
+    for coverage in (None, float("nan"), float("inf"), -1, 1.01):
+        result = cascade(100, [], 0, 0, 0, coverage, {"binance":1})
+        assert result["status"] == "insufficient_data"
+        assert result["score"] is None and result["level"] is None
