@@ -34,7 +34,7 @@ async function check(mode){
  assert.equal(w.document.querySelectorAll('body > a').length,0,'no floating link over the original dashboard');
  assert.equal(w.document.getElementById('stage').style.transform,'scale(1)');
  const pages=['overview','terminal','flow','derivatives','options','whales','signals','risk','heat','onchain','all','portfolio','alerts','sentiment','candles','correlation','anomaly','trades','health'];
- for(const page of pages){w.__panelTest.openDetail(page);assert(w.document.querySelector('#detail.open'));assert(w.document.querySelector('#detailbody').children.length>0,page);w.__panelTest.closeDetail()}
+ for(const page of pages){w.__panelTest.openDetail(page);assert(w.document.querySelector('#detail.open'));assert(w.document.querySelector('#detailbody').children.length>0,page);const cb=w.document.getElementById('chartbeyond');assert.equal(cb.hidden,!['overview','terminal','flow','derivatives','heat','candles','signals','book','all'].includes(page));assert.equal(cb.getAttribute('href'),'https://chartbeyond.com/app');assert.equal(cb.target,'_blank');assert(cb.rel.includes('noopener')&&cb.rel.includes('noreferrer'));assert.equal(w.document.querySelectorAll('iframe').length,0);w.__panelTest.closeDetail()}
  if(mode==='online'){
   assert(w.document.getElementById('heat').querySelector('canvas'));
   if(!process.env.DASHBOARD_OBSERVED_FIXTURE)assert(w.document.getElementById('overview').textContent.includes('110'));
