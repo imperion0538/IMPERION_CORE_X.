@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from aiohttp import web
 from pathlib import Path
 from . import advanced, analysis, card4k, charts, config, db, heatmap, http, orderbook, state, whales as whale_flow, reports, research, scoring, macro
-from . import intelligence, quality, livebook, ingest, context, liquidation_map, onchain, outbox
+from . import intelligence, quality, livebook, ingest, context, liquidation_map, onchain, outbox, large_transfers
 
 def _key_ok(req):
     if not config.API_KEY: return False
@@ -171,6 +171,9 @@ async def liquidation_map_report(req):
     return j(await liquidation_map.report(_coin(req), window))
 async def onchain_report(req):
     return j(await onchain.latest(_coin(req)))
+async def native_transfers(req):
+    return j(await large_transfers.report(_coin(req)))
+
 async def whales(req):
     secs = {"1h": 3600, "4h": 14400, "24h": 86400, "7d": 604800}.get(_win(req, "4h"), 14400)
     async with db.pool.acquire() as c:
@@ -305,7 +308,7 @@ def app():
                   web.get("/api/live", live),
                   web.get("/api/replay-check", replay_check),
                   web.get("/api/research4k.png", research_png), web.get("/api/forward-evidence", forward_evidence), web.get("/api/research-history", research_history), web.get("/api/risk", risk),
-                  web.get("/api/heatmap.png", heat_png), web.get("/api/liquidations", liq), web.get("/api/liquidations/map", liquidation_map_report), web.get("/api/onchain", onchain_report), web.get("/api/whales", whales), web.get("/api/whale-flow", whale_report),
+                  web.get("/api/heatmap.png", heat_png), web.get("/api/liquidations", liq), web.get("/api/liquidations/map", liquidation_map_report), web.get("/api/onchain", onchain_report), web.get("/api/native-transfers", native_transfers), web.get("/api/whales", whales), web.get("/api/whale-flow", whale_report),
                   web.get("/api/derivatives", deriv), web.get("/api/options", opts), web.get("/api/alts", alts), web.get("/api/cvd", cvd),
                   web.get("/panel", panel), web.get("/panel/classic", classic_panel), web.get("/api/candles", dashboard_candles), web.get("/api/tickers", dashboard_tickers), web.get("/api/coins", coins), web.get("/api/depth", depth), web.get("/api/orderbook.png", depth_png),
                   web.get("/api/cvd.png", cvd_png), web.get("/api/liquidations.png", liq_png), web.get("/api/card.png", card_png),
