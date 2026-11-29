@@ -68,5 +68,6 @@ async def report(coin, window, min_price=None, max_price=None, limit=20):
         "min_price": min_price, "max_price": max_price,
         "configured_trade_threshold_usd": config.whale_threshold(coin),
         "coverage": observed, "by_venue_market": sources, "trades": list(trades.values()),
+        "total_count": sum(row["buy_count"] + row["sell_count"] for row in groups),
         "reaction_method": "Trade price to same-venue and same-market close of the minute bucket opened N minutes after the trade minute. Null means the closed bucket is unavailable.",
     }
