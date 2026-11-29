@@ -30,6 +30,7 @@ async function check(mode){
  w.eval(source+';window.__panelTest={openDetail,closeDetail,render,utc,getSnapshot:()=>snapshot};');await new Promise(r=>setTimeout(r,30));
  assert.equal(w.__panelTest.utc('2026-11-28 20:39'),'20:39:00');
  assert.equal(w.document.querySelectorAll('.nav button').length,14);
+ const homeLink=w.document.getElementById('chartbeyond-home');assert(homeLink&&!homeLink.hidden);assert.equal(homeLink.textContent,'ChartBeyond ↗');assert.equal(homeLink.href,'https://chartbeyond.com/app');assert.equal(homeLink.target,'_blank');
  assert.equal(w.document.querySelectorAll('#tiles .tile').length,14);
  assert.equal(w.document.querySelectorAll('body > a').length,0,'no floating link over the original dashboard');
  assert.equal(w.document.getElementById('stage').style.transform,'scale(1)');
