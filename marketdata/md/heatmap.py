@@ -65,8 +65,18 @@ async def model(coin="BTC", window="24h"):
         by = await _safe(_oi_bybit(coin, interval, start, prices))
         series = {"binance": bn, "bybit": by, "okx": ok}
         ref, bins, used = simulate(prices, series, rng)
-        return {"coin": coin, "window": window, "price": ref, "interval": interval, "venues_used": {v: k for v, k in used.items() if k},
-                "bins": bins, "clusters": clusters(bins, ref), "generated_utc": datetime.now(UTC).isoformat(),
+        available = {v: k for v, k in used.items() if k}
+        missing = [v for v in series if v not in available]
+        period_ms = 300000 if interval == "5m" else 3600000
+        last_closed_ms = max(prices) + period_ms
+        stale = time.time() * 1000 - last_closed_ms > 2 * period_ms + 120000
+        usable = bool(available) and not stale
+        status = "stale" if stale else "insufficient_data" if not available else "partial" if missing else "available"
+        return {"coin": coin, "window": window, "price": ref, "interval": interval,
+                "status": status, "missing_sources": missing, "venues_used": available if usable else {},
+                "last_closed_ms": last_closed_ms,
+                "bins": bins if usable else [], "clusters": clusters(bins, ref) if usable else [],
+                "generated_utc": datetime.now(UTC).isoformat(),
                 "kind": "assumed_leverage_model", "not_exchange_liquidations": True}
     return await http.cached(f"heat:{coin}:{window}", 120, build)
 

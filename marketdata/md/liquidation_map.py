@@ -75,7 +75,9 @@ def summarize(realized, price):
         bins.append({**row, "mid": _mid(row)})
     return {"coin": realized.get("coin"), "window": realized.get("window"),
             "kind": "observed_liquidation_prints", "model_included": False,
-            "count": realized.get("count", 0), "total_long": realized.get("total_long", 0),
+            "status": realized.get("status", "available"), "error": realized.get("error"),
+            "count": None if realized.get("status") == "unavailable" else realized.get("count", 0),
+            "total_long": realized.get("total_long", 0),
             "total_short": realized.get("total_short", 0), "by_venue": realized.get("by_venue") or {},
             "places": places(bins, price), "concentration": concentration(bins),
             "reference_price": price,
@@ -106,6 +108,8 @@ async def report(coin, window="4h"):
         model_view = {"kind": "assumed_leverage_model", "not_exchange_liquidations": True,
                       "status": model_doc.get("status", "available"), "error": model_doc.get("error"),
                       "price": model_doc.get("price"), "venues_used": model_doc.get("venues_used"),
+                      "missing_sources": model_doc.get("missing_sources", []),
+                      "last_closed_ms": model_doc.get("last_closed_ms"),
                       "clusters": model_doc.get("clusters") or [],
                       "generated_utc": model_doc.get("generated_utc")}
         return {"coin": coin, "window": window, "realized": summary, "model": model_view,

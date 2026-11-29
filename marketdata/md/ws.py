@@ -170,8 +170,13 @@ async def okx():
                 c = inst.get(blk.get("instId"))
                 if not c: continue
                 for e in blk.get("details", []):
-                    side = e.get("posSide") or ("long" if e.get("side") == "sell" else "short")
-                    await save_liq("okx", c, "long" if side == "long" else "short", float(e["bkPx"]), float(e["sz"]) * config.OKX_CTVAL[c], int(e["ts"]))
+                    side = e.get("posSide")
+                    if side not in ("long", "short"):
+                        order_side = e.get("side")
+                        if order_side not in ("sell", "buy"):
+                            continue
+                        side = "long" if order_side == "sell" else "short"
+                    await save_liq("okx", c, side, float(e["bkPx"]), float(e["sz"]) * config.OKX_CTVAL[c], int(e["ts"]))
     await run_stream("okx", "wss://ws.okx.com/ws/v5/public", on_open, on_msg, ping, 25)
 
 # ---- Coinbase (spot)
