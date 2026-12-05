@@ -99,6 +99,8 @@ class Settings:
     # Gün içi sinyaller: gürültü alanı momentumu (BTC/ETH NY), deneme: Londra kırılımı (BTC) ve fonlama aşırılığı
     noise_alerts: bool = field(default_factory=lambda: _env("NOISE_ALERTS", "1") != "0")
     trial_alerts: bool = field(default_factory=lambda: _env("TRIAL_ALERTS", "1") != "0")
+    # Fonlama aşırılığı: doğrulama kriterini geçmedi (n=44), TradingView/Binance verisinde zararda → varsayılan KAPALI
+    funding_signals: bool = field(default_factory=lambda: _env("FUNDING_SIGNALS", "0") == "1")
     # Uzun vadeli trend: gün içi tarza uymadığı için bildirim varsayılan kapalı (/trend ile görülür)
     trend_alerts: bool = field(default_factory=lambda: _env("TREND_ALERTS", "0") == "1")
     # İşlem başı tek yön maliyet (komisyon + kayma, oran). Net sonuçlar bununla hesaplanır. 0.0001 = %0,01

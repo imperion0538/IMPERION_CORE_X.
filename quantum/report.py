@@ -343,8 +343,7 @@ def day_schedule_msg(funding: dict) -> str:
         f"(deneme; giriş {_local_tr('Europe/London', 11, 15)}'e kadar, kapanış {_local_tr('Europe/London', 16, 30)})",
         f"• {_local_tr('America/New_York', 9, 30)}–{_local_tr('America/New_York', 16, 0)} — BTC/ETH gürültü alanı "
         "momentumu: yarım saatte bir karar, giriş/çıkış sinyali",
-        f"• {_local_tr('America/New_York', 9, 45)} — fonlama aşırılığı kontrolü (deneme)",
-    ] + [f"  {mk}: {funding_line(mk, f)}" for mk, f in funding.items()])
+    ] + ([f"• {_local_tr('America/New_York', 9, 45)} — fonlama aşırılığı kontrolü (deneme)"] if funding else []) + [f"  {mk}: {funding_line(mk, f)}" for mk, f in funding.items()])
 
 
 def _row_pct(x: dict) -> str:
@@ -377,7 +376,8 @@ def daytrade_msg(days: dict, orb: dict, funding: dict, stats: dict, stats_all: d
     lines += ["", "<b>2) Londra açılış kırılımı</b> — BTC (deneme)"]
     for mk, o in orb.items():
         lines.append(f"<b>{mk}</b>: {orb_line(o)}")
-    lines += ["", "<b>3) Fonlama aşırılığı</b> — BTC/ETH, ters yön (deneme)"]
+    if funding:
+        lines += ["", "<b>3) Fonlama aşırılığı</b> — BTC/ETH, ters yön (deneme)"]
     lines += [f"<b>{mk}</b>: {funding_line(mk, f)}" for mk, f in funding.items()]
     keys = sorted(set(lstats_all))
     if keys:
@@ -400,5 +400,5 @@ HELP_MSG = """⚛️ <b>IMPERION QUANTUM</b> — BTC · ETH · NASDAQ · GOLD
 /sessiz · /aktif — anlık kurulum bildirimlerini kapat / aç
 /yardim — bu mesaj
 
-Gün içi sinyaller otomatik gelir: BTC/ETH gürültü alanı momentumu (NY seansı), deneme olarak BTC Londra kırılımı ve fonlama aşırılığı.
+Gün içi sinyaller otomatik gelir: BTC/ETH gürültü alanı momentumu (NY seansı), deneme olarak BTC Londra kırılımı.
 Notlar: A+/A kurulum kuralı geçmiş testte kanıtlanmadı; anlık bildirimi varsayılan kapalı. Bot emir vermez."""

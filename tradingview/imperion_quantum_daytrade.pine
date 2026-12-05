@@ -2,9 +2,8 @@
 // IMPERION QUANTUM — Gün içi sinyaller (Telegram sisteminin TradingView karşılığı)
 // 1) Gürültü alanı momentumu — Zarattini, Aziz, Barbon (2024): NY seansı 09:30–16:00 NY, yarım saatte bir karar
 // 2) Londra açılış kırılımı (deneme): 08:00–08:15 Londra aralığı, 08:15–11:15 ilk kırılım, stop karşı uç, 16:30 kapat
-// 3) Fonlama aşırılığı, ters yön (deneme): 24s ort. fonlamanın 30 günlük yüzdelik sırası ≥%95 → SHORT, ≤%5 → LONG
-//    09:30 NY mum kapanışında; stop 1,5 × saatlik ATR(14), hedef 2R, en fazla 24 saat
-// Önerilen grafik: BTC veya ETH, 15 dakika (araştırma 15 dk mumlarla yapıldı). Emir vermez, yalnız sinyal.
+// 3) Fonlama aşırılığı (varsayılan KAPALI): Binance fonlaması araştırmadaki Hyperliquid verisinin yerini tutmadı
+// YALNIZ 15 DAKİKALIK GRAFİKTE çalışır (kurallar 15 dk mumlarla test edildi). Emir vermez, yalnız sinyal.
 indicator("IMPERION Quantum Gün İçi", shorttitle = "IMPERION GI", overlay = true, max_labels_count = 500, max_lines_count = 500)
 
 // ------------------------------------------------------------------ girdiler
@@ -14,12 +13,18 @@ LOOK = input.int(14, "Geçmiş seans (σ)", minval = 5, group = grpN)
 grpO = "2) Londra açılış kırılımı (deneme)"
 showOrb = input.bool(true, "Göster", group = grpO)
 grpF = "3) Fonlama aşırılığı (deneme)"
-showFund = input.bool(true, "Göster", group = grpF)
+showFund0 = input.bool(false, "Göster (doğrulanmadı)", group = grpF)
 frSym = input.symbol("", "Fonlama sembolü (boş = BINANCE:<coin>USDT.P_FR)", group = grpF)
 FQ = input.float(0.95, "Yüzdelik eşik", minval = 0.5, maxval = 0.999, step = 0.01, group = grpF)
 grpG = "Genel"
 COST = input.float(0.01, "Tek yön maliyet (%)", minval = 0, step = 0.005, group = grpG) / 100
 showTable = input.bool(true, "Sonuç tablosu", group = grpG)
+
+// başka zaman diliminde kurallar bozulur: hiçbir şey çizme / uyarma
+tfOK = timeframe.isminutes and timeframe.multiplier == 15
+showNoise1 = showNoise and tfOK
+showOrb1 = showOrb and tfOK
+showFund = showFund0 and tfOK
 
 NYTZ = "America/New_York"
 LONTZ = "Europe/London"
@@ -62,6 +67,8 @@ if newNY
     prevClose := lastInClose
     sOpen := open
     sStart := time
+    up := na
+    lo := na
     cumPV := 0.0
     cumV := 0.0
 
@@ -128,13 +135,13 @@ if inNY and not na(sStart)
             nNet += exitRet
             nPos := 0
 
-plot(showNoise and inNY ? up : na, "Gürültü üst bant", color.new(color.teal, 0), 1, plot.style_linebr)
-plot(showNoise and inNY ? lo : na, "Gürültü alt bant", color.new(color.maroon, 0), 1, plot.style_linebr)
-plot(showNoise and inNY ? vw : na, "Seans VWAP", color.new(color.orange, 20), 1, plot.style_linebr)
-bgcolor(showNoise and inNY and nPos == 1 ? color.new(color.green, 90) : showNoise and inNY and nPos == -1 ? color.new(color.red, 90) : na, title = "Momentum pozisyonu")
-plotshape(showNoise and goLong, "Momentum LONG", shape.triangleup, location.belowbar, color.green, text = "MOM L", textcolor = color.green, size = size.small)
-plotshape(showNoise and goShort, "Momentum SHORT", shape.triangledown, location.abovebar, color.red, text = "MOM S", textcolor = color.red, size = size.small)
-plotshape(showNoise and (exitL or exitS), "Momentum çıkış", shape.xcross, location.abovebar, color.gray, text = "çık", textcolor = color.gray, size = size.tiny)
+plot(showNoise1 and inNY ? up : na, "Gürültü üst bant", color.new(color.teal, 0), 1, plot.style_linebr)
+plot(showNoise1 and inNY ? lo : na, "Gürültü alt bant", color.new(color.maroon, 0), 1, plot.style_linebr)
+plot(showNoise1 and inNY ? vw : na, "Seans VWAP", color.new(color.orange, 20), 1, plot.style_linebr)
+bgcolor(showNoise1 and inNY and nPos == 1 ? color.new(color.green, 94) : showNoise1 and inNY and nPos == -1 ? color.new(color.red, 94) : na, title = "Momentum pozisyonu")
+plotshape(showNoise1 and goLong, "Momentum LONG", shape.triangleup, location.belowbar, color.green, text = "MOM L", textcolor = color.green, size = size.tiny)
+plotshape(showNoise1 and goShort, "Momentum SHORT", shape.triangledown, location.abovebar, color.red, text = "MOM S", textcolor = color.red, size = size.tiny)
+plotshape(showNoise1 and (exitL or exitS), "Momentum çıkış", shape.xcross, location.abovebar, color.gray, size = size.tiny)
 
 // ------------------------------------------------------------------ 2) Londra açılış kırılımı
 inRange = not na(time(timeframe.period, "0800-0815:1234567", LONTZ))
@@ -207,12 +214,12 @@ if oState == 1
                 oEnd := true
                 oState := 3
 
-showOrbLines = showOrb and inTrade and not na(oHi)
+showOrbLines = showOrb1 and inTrade and not na(oHi)
 plot(showOrbLines ? oHi : na, "Londra aralık yüksek", color.new(color.blue, 0), 2, plot.style_linebr)
 plot(showOrbLines ? oLo : na, "Londra aralık düşük", color.new(color.purple, 0), 2, plot.style_linebr)
-plotshape(showOrb and oTrig and oDir == 1, "Londra LONG", shape.labelup, location.belowbar, color.blue, text = "LON L", textcolor = color.white, size = size.small)
-plotshape(showOrb and oTrig and oDir == -1, "Londra SHORT", shape.labeldown, location.abovebar, color.purple, text = "LON S", textcolor = color.white, size = size.small)
-if showOrb and oEnd
+plotshape(showOrb1 and oTrig and oDir == 1, "Londra LONG", shape.triangleup, location.belowbar, color.blue, text = "LON L", textcolor = color.blue, size = size.tiny)
+plotshape(showOrb1 and oTrig and oDir == -1, "Londra SHORT", shape.triangledown, location.abovebar, color.purple, text = "LON S", textcolor = color.purple, size = size.tiny)
+if showOrb1 and oEnd
     label.new(bar_index, high, str.format("LON {0,number,+0.00;-0.00}R", oR), color = oR > 0 ? color.green : color.red, textcolor = color.white, style = label.style_label_down, size = size.tiny)
 
 // ------------------------------------------------------------------ 3) fonlama aşırılığı
@@ -259,7 +266,7 @@ if fDir != 0
         fNetR += fR
         fClosed := true
         fDir := 0
-if fDir == 0 and nyDecision and not na(frRank) and not na(atrH) and time_close > fBusy
+if showFund and fDir == 0 and nyDecision and not na(frRank) and not na(atrH) and time_close > fBusy
     d = frRank >= FQ ? -1 : frRank <= 1 - FQ ? 1 : 0
     if d != 0
         fDir := d
@@ -279,22 +286,24 @@ if showFund and fClosed
     label.new(bar_index, low, str.format("FON {0,number,+0.00;-0.00}R", fR), color = fR > 0 ? color.green : color.red, textcolor = color.white, style = label.style_label_up, size = size.tiny)
 
 // ------------------------------------------------------------------ uyarılar (TradingView alarmı: "Herhangi bir alert() çağrısı")
-if goLong
+if goLong and tfOK
     alert(syminfo.ticker + " MOMENTUM LONG ≈ " + str.tostring(close, format.mintick) + " · çıkış: 30 dk kapanışı " + str.tostring(math.max(up, vw), format.mintick) + " altı veya 16:00 NY", alert.freq_once_per_bar_close)
-if goShort
+if goShort and tfOK
     alert(syminfo.ticker + " MOMENTUM SHORT ≈ " + str.tostring(close, format.mintick) + " · çıkış: 30 dk kapanışı " + str.tostring(math.min(lo, vw), format.mintick) + " üstü veya 16:00 NY", alert.freq_once_per_bar_close)
-if exitL or exitS
+if (exitL or exitS) and tfOK
     alert(syminfo.ticker + " MOMENTUM KAPAT @ " + str.tostring(close, format.mintick) + " · net " + str.tostring(exitRet * 100, "#.##") + "%", alert.freq_once_per_bar_close)
-if showOrb and oState == 1 and inRange[1]
+if showOrb1 and oState == 1 and inRange[1]
     alert(syminfo.ticker + " LONDRA KIRILIMI aralık " + str.tostring(oLo, format.mintick) + " – " + str.tostring(oHi, format.mintick) + " · LONG > yüksek, SHORT < düşük, stop karşı uç, 16:30 Londra kapat", alert.freq_once_per_bar_close)
-if showOrb and oTrig
+if showOrb1 and oTrig
     alert(syminfo.ticker + " LONDRA KIRILIMI " + (oDir == 1 ? "LONG" : "SHORT") + " giriş " + str.tostring(oEntry, format.mintick) + " stop " + str.tostring(oStop, format.mintick), alert.freq_once_per_bar_close)
 if showFund and (fOpenL or fOpenS)
     alert(syminfo.ticker + " FONLAMA " + (fOpenL ? "LONG" : "SHORT") + " giriş " + str.tostring(fEntry, format.mintick) + " stop " + str.tostring(fStop, format.mintick) + " hedef " + str.tostring(fTgt, format.mintick) + " · en fazla 24 saat", alert.freq_once_per_bar_close)
 
 // ------------------------------------------------------------------ sonuç tablosu (grafikteki geçmiş, net maliyet sonrası)
 var table tb = table.new(position.top_right, 4, 5, bgcolor = color.new(#131a26, 5), border_width = 1)
-if showTable and barstate.islast
+if showTable and barstate.islast and not tfOK
+    table.cell(tb, 0, 0, "IMPERION GI yalnız 15 DAKİKALIK grafikte çalışır.\nZaman dilimini 15 dk yapın.", text_color = color.yellow)
+if showTable and barstate.islast and tfOK
     table.cell(tb, 0, 0, "IMPERION GI", text_color = color.white)
     table.cell(tb, 1, 0, "İşlem", text_color = color.white)
     table.cell(tb, 2, 0, "Kazanan", text_color = color.white)
@@ -307,7 +316,7 @@ if showTable and barstate.islast
     table.cell(tb, 1, 2, str.tostring(oTrades), text_color = color.white)
     table.cell(tb, 2, 2, oTrades > 0 ? str.tostring(100.0 * oWins / oTrades, "#") + "%" : "—", text_color = color.white)
     table.cell(tb, 3, 2, str.tostring(oNetR, "+#.##;-#.##") + "R", text_color = oNetR >= 0 ? color.lime : color.red)
-    table.cell(tb, 0, 3, "Fonlama", text_color = color.silver)
+    table.cell(tb, 0, 3, showFund ? "Fonlama" : "Fonlama (kapalı)", text_color = color.silver)
     table.cell(tb, 1, 3, str.tostring(fTrades), text_color = color.white)
     table.cell(tb, 2, 3, fTrades > 0 ? str.tostring(100.0 * fWins / fTrades, "#") + "%" : "—", text_color = color.white)
     table.cell(tb, 3, 3, str.tostring(fNetR, "+#.##;-#.##") + "R", text_color = fNetR >= 0 ? color.lime : color.red)

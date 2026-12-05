@@ -13,7 +13,7 @@ istendiğinde analiz yapar ve her kurulumun gerçek sonucunu takip ederek strate
 |---|---|---|---|---|
 | **Gürültü alanı momentumu** (`quantum/noise.py`) | BTC, ETH | NY seansı 09:30–16:00 NY (≈17:30–00:00) | ✅ Canlı sinyal | ETH yıllık +%21,5 · Sharpe 1,0; BTC +%5,7 · Sharpe 0,4. Zarattini, Aziz, Barbon (2024). Maliyet %0,05/yön olursa kâr kaybolur |
 | **Londra açılış kırılımı** (`quantum/daytrade.py`) | BTC | 08:15 Londra'da aralık + bekleyen emir seviyeleri | 🟡 Deneme | 60/20/20 doğrulamayı geçti; son testte BTC +0,34R/işlem, ETH negatif (dışarıda). Kazanma ~%20 |
-| **Fonlama aşırılığı, ters yön** (`quantum/daytrade.py`) | BTC, ETH | 09:45 NY kontrol | 🟡 Deneme | Doğrulama +0,46R/işlem ama yalnız 44 işlem |
+| Fonlama aşırılığı, ters yön (`quantum/daytrade.py`) | BTC, ETH | 09:45 NY kontrol | ⛔ Kapalı (`FUNDING_SIGNALS=1` ile açılır) | Doğrulama kriterini geçmedi (44 işlem); TradingView'de Binance fonlamasıyla 31 işlem −11,5R |
 
 Her sinyal giriş, yön, stop/çıkış kuralını verir; bot emir göndermez. Sonuçlar sinyal fiyatlarından sanal
 kaydedilir ve `TRADE_COST` (tek yön) maliyetiyle net gösterilir: `/gun`. Canlı kodun araştırma koduyla
@@ -28,7 +28,7 @@ birebir aynı işlemleri ürettiği geçmiş veriyle doğrulandı (Londra kırı
 
 ## TradingView indikatörü
 `tradingview/imperion_quantum_daytrade.pine` — aynı üç gün içi sinyalin Pine Script v6 karşılığı
-(TradingView hesabında "IMPERION Quantum Gün İçi" olarak kayıtlı). BTC veya ETH, 15 dk grafikte kullanın.
+(TradingView hesabında "IMPERION Quantum Gün İçi" olarak kayıtlı). **Yalnız 15 dakikalık grafikte çalışır**; başka zaman diliminde hiçbir şey çizmez ve uyarı vermez.
 Gürültü bantları + VWAP, Londra aralığı, giriş/çıkış işaretleri, fonlama stop/hedef çizgileri, net sonuç tablosu
 ve `alert()` uyarıları ("Herhangi bir alert() çağrısı" ile alarm kurulur).
 Doğrulama: BINANCE:BTCUSDT 15 dk, 2026-05-01 → 2026-12-05: momentum ve Londra kırılımı sonuçları araştırma
@@ -103,6 +103,7 @@ Her pazar haftalık strateji laboratuvarı raporu gelir.
 | `ALERTS_ENABLED` | `0` (varsayılan): anlık kurulum bildirimi gönderilmez, kurulumlar yalnız kaydedilip ölçülür. `1`: gönderilir. Telegram'dan `/aktif` · `/sessiz` ile de değişir |
 | `NOISE_ALERTS` | `1` (varsayılan): gürültü alanı momentumu giriş/çıkış sinyalleri |
 | `TRIAL_ALERTS` | `1` (varsayılan): deneme sinyalleri (Londra kırılımı, fonlama aşırılığı) |
+| `FUNDING_SIGNALS` | `0` (varsayılan): fonlama aşırılığı sinyali kapalı |
 | `TRADE_COST` | Tek yön işlem maliyeti, oran (varsayılan `0.0001` = %0,01). Net sonuçlar bununla hesaplanır |
 | `TREND_ALERTS` | `0` (varsayılan): uzun vadeli trend değişim bildirimi kapalı |
 | `MIN_ALERT_GRADE` | `A` (A+ ve A gönderilir) veya `A+` |

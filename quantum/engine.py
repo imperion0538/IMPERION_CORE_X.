@@ -80,7 +80,7 @@ class Engine:
                 steps.append(self._noise_market(mk, cd, now_ms))
             if mk in daytrade.ORB_MARKETS:
                 steps.append(self._orb_market(mk, cd, now_ms))
-            if mk in daytrade.FUND_MARKETS:
+            if mk in daytrade.FUND_MARKETS and settings.funding_signals:
                 steps.append(self._funding_market(mk, cd, now_ms))
             for step in steps:
                 try:
@@ -163,6 +163,8 @@ class Engine:
     async def funding_now(self) -> dict:
         """Gösterim için güncel fonlama sırası (şimdiki an)."""
         out = {}
+        if not settings.funding_signals:
+            return out
         for mk in daytrade.FUND_MARKETS:
             try:
                 hours, rates = await self._funding_series(mk)
