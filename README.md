@@ -35,6 +35,12 @@ Doğrulama: BINANCE:BTCUSDT 15 dk, 2026-05-01 → 2026-12-05: momentum ve Londra
 koduyla birebir aynı (194 / 197 işlem). Fonlama için TradingView'deki Binance fonlama serisi (`…USDT.P_FR`)
 kullanılır; araştırma Hyperliquid fonlamasıyla yapıldığı için bu kısım yaklaşık karşılıktır.
 
+### IMPERION Pro
+`tradingview/imperion_pro.pine` (TradingView'de "IMPERION Pro"). Aynı iki ölçülmüş sinyal (momentum, Londra kırılımı)
++ bağlam katmanı: ısı mumları (son 50 mumluk aralıktaki yer), Kurutoga yönü (3 katman + günlük), balina tükenme balonları.
+Bağlam yalnız bilgi amaçlıdır, sinyali filtrelemez (3 yıllık testte sonucu tutarlı biçimde iyileştirmedi).
+Sağ üstte 9 satırlık panel: anlık durum, bağlam, geçmiş net sonuç. Yalnız 15 dk grafikte sinyal verir.
+
 ## Veri kaynakları (çok borsalı uzlaşı, anahtarsız public API)
 
 | Piyasa | Gerçek zamanlı kaynaklar | Yedek |
