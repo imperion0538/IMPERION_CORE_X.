@@ -137,7 +137,7 @@ if drawMom and not na(exitRet)
         line.set_x2(mLine, bar_index)
     if showRes
         win = exitRet > 0
-        label.new(bar_index, exitDir == 1 ? high : low, f_pct(exitRet), style = exitDir == 1 ? label.style_label_down : label.style_label_up, color = color(na), textcolor = win ? cLong : cShort, size = size.small)
+        label.new(bar_index, exitDir == 1 ? high : low, f_pct(exitRet), style = exitDir == 1 ? label.style_label_down : label.style_label_up, color = color(na), textcolor = win ? cLong : cShort, size = size.tiny)
     mZone := na
     mLine := na
 if drawMom and (goLong or goShort)
@@ -145,7 +145,7 @@ if drawMom and (goLong or goShort)
     lvl = goLong ? math.max(up, vw) : math.min(lo, vw)
     mZone := box.new(bar_index, math.max(close, lvl), bar_index + 1, math.min(close, lvl), border_color = color.new(cc, 100), bgcolor = color.new(cc, 88))
     mLine := line.new(bar_index, close, bar_index + 1, close, color = cc, width = 2)
-    label.new(bar_index, goLong ? low : high, goLong ? "LONG" : "SHORT", style = goLong ? label.style_label_up : label.style_label_down, color = cc, textcolor = color.white, size = size.small)
+    label.new(bar_index, goLong ? low : high, goLong ? "LONG" : "SHORT", style = goLong ? label.style_label_up : label.style_label_down, color = cc, textcolor = color.white, size = size.tiny)
 else if drawMom and nPos != 0 and not na(mZone)
     box.set_right(mZone, bar_index + 1)
     line.set_x2(mLine, bar_index + 1)
@@ -190,7 +190,7 @@ drawLon = showLon and tfOK
 if inWin and oState == 0 and not na(oHi) and inRange[1]
     oState := 1
     if drawLon
-        box.new(oStart, oHi, winEnd, oLo, xloc = xloc.bar_time, border_color = color.new(cLon, 60), border_style = line.style_dotted, bgcolor = color.new(cLon, 94), text = "LDN", text_size = size.tiny, text_color = color.new(cLon, 30), text_halign = text.align_left, text_valign = text.align_top)
+        box.new(oStart, oHi, winEnd, oLo, xloc = xloc.bar_time, border_color = color.new(cLon, 60), border_style = line.style_dotted, bgcolor = color.new(cLon, 94))
 if oState == 2 and inTrade
     if (oDir == 1 and low <= oStop) or (oDir == -1 and high >= oStop)
         oR := f_netR(-1.0, oEntry, oStop)
@@ -215,7 +215,7 @@ if oState == 1
 if oTrig and drawLon
     cc = oDir == 1 ? cLong : cShort
     oZone := box.new(time, math.max(oEntry, oStop), lonClose, math.min(oEntry, oStop), xloc = xloc.bar_time, border_color = color.new(cc, 100), bgcolor = color.new(cc, 90))
-    label.new(bar_index, oDir == 1 ? low : high, oDir == 1 ? "LON LONG" : "LON SHORT", style = oDir == 1 ? label.style_label_up : label.style_label_down, color = cc, textcolor = color.white, size = size.small)
+    label.new(bar_index, oDir == 1 ? low : high, oDir == 1 ? "LON LONG" : "LON SHORT", style = oDir == 1 ? label.style_label_up : label.style_label_down, color = cc, textcolor = color.white, size = size.tiny)
 if not na(oR)
     oTrades += 1
     oWins += oR > 0 ? 1 : 0
@@ -226,7 +226,7 @@ if not na(oR)
         if not na(oZone)
             box.set_right(oZone, time_close)
         if showRes
-            label.new(bar_index, oDir == 1 ? high : low, str.tostring(oR, "+0.00;-0.00") + "R", style = oDir == 1 ? label.style_label_down : label.style_label_up, color = color(na), textcolor = oR > 0 ? cLong : cShort, size = size.small)
+            label.new(bar_index, oDir == 1 ? high : low, str.tostring(oR, "+0.00;-0.00") + "R", style = oDir == 1 ? label.style_label_down : label.style_label_up, color = color(na), textcolor = oR > 0 ? cLong : cShort, size = size.tiny)
 
 // ================================================================== bekleyen kurulum / açık işlem seviyeleri (sağ kenar)
 var array<line> eLines = array.new<line>()
@@ -271,13 +271,13 @@ if tfOK and showLon and not na(oR)
 
 // ================================================================== panel
 pos = panelPos == "Sağ üst" ? position.top_right : panelPos == "Sağ alt" ? position.bottom_right : panelPos == "Sol üst" ? position.top_left : position.bottom_left
-var table tb = table.new(pos, 3, 4, bgcolor = color.new(#ffffff, 0), frame_color = #e0e3eb, frame_width = 1, border_color = #ffffff, border_width = 2)
+var table tb = table.new(pos, 3, 3, bgcolor = color.new(#ffffff, 0), frame_color = #e0e3eb, frame_width = 1, border_color = #ffffff, border_width = 2)
 f_cell(c, r, t, col, bold) =>
     table.cell(tb, c, r, t, text_color = col, text_size = bold ? size.small : size.tiny, text_halign = text.align_left)
 if showPanel and barstate.islast
     f_cell(0, 0, "IMPERION Kurulum", cInk, true)
-    f_cell(1, 0, tfOK ? "durum" : "15 dk grafiğe geçin", tfOK ? cMute : cShort, false)
-    f_cell(2, 0, tfOK ? "geçmiş" : "", cMute, false)
+    f_cell(1, 0, tfOK ? "" : "15 dk grafiğe geçin", cShort, false)
+    f_cell(2, 0, tfOK ? "net · " + str.tostring(COST * 100, "0.0##") + "%/yön" : "", cMute, false)
     string mT = inNY ? (na(up) ? "ilk karar 10:00 NY" : "bekliyor") : "seans 09:30 NY"
     color mC = cMute
     if nPos != 0
@@ -299,5 +299,3 @@ if showPanel and barstate.islast
     f_cell(0, 2, "Londra", cInk, false)
     f_cell(1, 2, tfOK and showLon ? lT : "—", lC, false)
     f_cell(2, 2, tfOK and oTrades > 0 ? str.tostring(oNetR, "+0.0;-0.0") + "R · " + str.tostring(oTrades) + " işlem" : "—", oNetR >= 0 ? cLong : cShort, false)
-    f_cell(0, 3, "maliyet " + str.tostring(COST * 100, "0.0##") + "%/yön", cMute, false)
-    table.merge_cells(tb, 0, 3, 2, 3)
