@@ -78,7 +78,9 @@ def trend_api():
 def momentum_api():
     e = _eng()
     return {"today": {mk: {k: v for k, v in d.__dict__.items()} for mk, d in e.noise.items()},
-            "paper_30d": e.paper.stats(30), "paper_all": e.paper.stats()}
+            "orb": {mk: o.__dict__ for mk, o in e.orb.items()},
+            "signals_30d": e.paper.stats(30), "signals_all": e.paper.stats(),
+            "trial_30d": e.ledger.stats(30), "trial_all": e.ledger.stats()}
 
 
 @app.get("/api/analysis")
@@ -141,8 +143,10 @@ def panel():
     acc = news or "Önümüzdeki 24 saatte yüksek etkili ABD haberi yok."
     tr_rows = "".join(f"<div>{html.escape(mk)}: {html.escape(report.trend_line(st))}</div>" for mk, st in e.trend.items())
     nz_rows = "".join(f"<div>{html.escape(mk)}: {html.escape(report.noise_line(d))}</div>" for mk, d in e.noise.items())
-    acc += (f"<h3>📈 Uzun vadeli trend (long/nakit)</h3>{tr_rows or '<div class=muted>hesaplanıyor</div>'}"
-            f"<h3>⚡ Gün içi momentum (kâğıt test)</h3>{nz_rows or '<div class=muted>hesaplanıyor</div>'}")
+    orb_rows = "".join(f"<div>{html.escape(mk)}: {html.escape(report.orb_line(o))}</div>" for mk, o in e.orb.items())
+    acc += (f"<h3>⚡ Gün içi momentum (NY seansı)</h3>{nz_rows or '<div class=muted>hesaplanıyor</div>'}"
+            f"<h3>⏱ Londra kırılımı (deneme)</h3>{orb_rows or '<div class=muted>hesaplanıyor</div>'}"
+            f"<h3>📈 Uzun vadeli trend (bilgi)</h3>{tr_rows or '<div class=muted>hesaplanıyor</div>'}")
     age = int(time.time() - e.last_scan) if e.last_scan else -1
     return f"""<!doctype html><html lang='tr'><head><meta charset='utf-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='60'>

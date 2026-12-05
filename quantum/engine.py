@@ -6,10 +6,10 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from . import learning, noise, report, trend
+from . import daytrade, learning, noise, report, trend
 from .config import ALIASES, MARKETS, settings
 from .data import MarketData, NewsCalendar
-from .paper import PaperBook
+from .paper import PaperBook, SignalLedger
 from .storage import Store
 from .strategy import Analysis, analyse, analyse_all
 from .telegram import Telegram
@@ -30,6 +30,10 @@ class Engine:
         self.started = time.time()
         self.alerts_on = self.store.get("alerts_on", settings.alerts_enabled)
         self.paper = PaperBook(self.store)
+        self.ledger = SignalLedger(self.store)
+        self.orb: dict[str, daytrade.OrbDay] = {}
+        self.funding: dict[str, dict] = {}       # son fonlama sırası / sinyali (gösterim için)
+        self.funding_at: dict[str, float] = {}
         self.noise: dict[str, noise.NoiseDay] = {}
         self.trend: dict[str, trend.TrendState | None] = {}
         self.trend_at = 0.0
@@ -63,18 +67,111 @@ class Engine:
                                    f"TP3 %10, stop taşıma ile).</i>")
 
     async def _noise_step(self) -> None:
+        """Gün içi sinyaller: gürültü alanı (BTC/ETH), Londra kırılımı (BTC), fonlama aşırılığı (BTC/ETH)."""
         now_ms = int(time.time() * 1000)
-        for mk in noise.NOISE_MARKETS:
+        for mk in sorted(set(noise.NOISE_MARKETS) | set(daytrade.ORB_MARKETS) | set(daytrade.FUND_MARKETS)):
             try:
                 cd = await self.data.candles(mk, "15m", 3000)
-                day = noise.evaluate(mk, cd, now_ms)
             except Exception:  # noqa: BLE001
-                log.exception("gürültü alanı %s", mk)
+                log.exception("15m mumlar %s", mk)
                 continue
-            self.noise[mk] = day
-            for msg in self.paper.update(day):
-                if settings.noise_alerts:
-                    await self.tg.send(msg)
+            steps = []
+            if mk in noise.NOISE_MARKETS:
+                steps.append(self._noise_market(mk, cd, now_ms))
+            if mk in daytrade.ORB_MARKETS:
+                steps.append(self._orb_market(mk, cd, now_ms))
+            if mk in daytrade.FUND_MARKETS:
+                steps.append(self._funding_market(mk, cd, now_ms))
+            for step in steps:
+                try:
+                    await step
+                except Exception:  # noqa: BLE001
+                    log.exception("gün içi sinyal %s", mk)
+
+    async def _noise_market(self, mk: str, cd, now_ms: int) -> None:
+        day = noise.evaluate(mk, cd, now_ms)
+        self.noise[mk] = day
+        for msg in self.paper.update(day):
+            if settings.noise_alerts:
+                await self.tg.send(msg)
+
+    async def _orb_market(self, mk: str, cd, now_ms: int) -> None:
+        o = daytrade.orb_evaluate(mk, cd, now_ms)
+        self.orb[mk] = o
+        key = f"orb:{mk}:{o.date}"
+        done = set(self.store.get(key, []))
+        msgs = []
+        if o.hi is not None and "plan" not in done and o.status in ("emir", "aktif"):
+            done.add("plan")
+            msgs.append(report.orb_plan_msg(o))
+        if o.direction and "entry" not in done:
+            done.add("entry")
+            if now_ms - o.entry_ms <= 35 * 60_000:  # yeniden başlatmada eski girişi bildirme
+                msgs.append(report.orb_entry_msg(o))
+        if o.status in ("stop", "kapandi") and "end" not in done:
+            done.add("end")
+            net = self.ledger.record(f"orb:{mk}:{o.date}", "Londra kırılımı", mk, o.direction,
+                                     o.entry_ms / 1000, o.entry, o.stop, o.exit, o.r)
+            msgs.append(report.orb_end_msg(o, net))
+        if o.status in ("iptal", "pencere") and "plan" in done and "end" not in done:
+            done.add("end")
+            msgs.append(report.orb_cancel_msg(o))
+        if msgs:
+            self.store.set(key, sorted(done))
+            if settings.trial_alerts:
+                for m in msgs:
+                    await self.tg.send(m)
+
+    async def _funding_series(self, mk: str, max_age: float = 3600):
+        hit = self.funding.get(mk)
+        if hit and "series" in hit and time.time() - self.funding_at.get(mk, 0) < max_age:
+            return hit["series"]
+        series = await daytrade.fetch_funding(self.data, mk)
+        self.funding_at[mk] = time.time()
+        self.funding.setdefault(mk, {})["series"] = series
+        return series
+
+    async def _funding_market(self, mk: str, cd, now_ms: int) -> None:
+        open_key = f"fund:open:{mk}"
+        tr = self.store.get(open_key)
+        if tr:
+            res = daytrade.funding_progress(tr, cd, now_ms)
+            if res:
+                self.store.set(open_key, None)
+                net = self.ledger.record(f"fund:{mk}:{tr['bar_ms']}", "Fonlama", mk, tr["direction"],
+                                         tr["bar_ms"] / 1000, tr["entry"], tr["stop"], res["exit"], res["r"])
+                if settings.trial_alerts:
+                    await self.tg.send(report.funding_end_msg(mk, tr, res, net))
+        i = daytrade.funding_decision_bar(cd, now_ms)
+        if i is None:
+            return
+        day_key = f"fund:day:{mk}:{int(cd.t[i])}"
+        if self.store.get(day_key):
+            return
+        hours, rates = await self._funding_series(mk, max_age=600)
+        sig = daytrade.funding_signal(cd, i, hours, rates)
+        if sig is None:
+            return
+        self.store.set(day_key, 1)
+        self.funding[mk].update(last=sig)
+        if sig["direction"] and not self.store.get(open_key):
+            self.store.set(open_key, {k: sig[k] for k in ("direction", "entry", "stop", "target", "end_ms",
+                                                          "bar_ms", "rank")})
+            if settings.trial_alerts:
+                await self.tg.send(report.funding_entry_msg(mk, sig))
+
+    async def funding_now(self) -> dict:
+        """Gösterim için güncel fonlama sırası (şimdiki an)."""
+        out = {}
+        for mk in daytrade.FUND_MARKETS:
+            try:
+                hours, rates = await self._funding_series(mk)
+                out[mk] = {"rank": daytrade.funding_rank(hours, rates, int(time.time() * 1000)),
+                           "open": self.store.get(f"fund:open:{mk}")}
+            except Exception:  # noqa: BLE001
+                log.exception("fonlama %s", mk)
+                out[mk] = {"rank": None, "open": self.store.get(f"fund:open:{mk}")}
+        return out
 
     async def refresh_trend(self, force: bool = False) -> None:
         if not force and time.time() - self.trend_at < 3600:
@@ -155,20 +252,21 @@ class Engine:
             parts += ["", "📰 <b>Yüksek etkili ABD haberleri (24s)</b>"] + \
                      [f"• {report.tr_time(ts)} TR — {t}" for ts, t in up[:6]]
         if kind == "plan":
-            await self.refresh_trend()
-            if self.trend:
-                parts += ["", "📈 <b>Uzun vadeli trend</b>"] + [f"{mk}: {report.trend_line(st)}"
-                                                              for mk, st in self.trend.items()]
+            parts += ["", report.day_schedule_msg(await self.funding_now())]
         if self.noise:
-            parts += ["", "⚡ <b>Gün içi momentum</b> (kâğıt test, NY seansı)"] + \
+            parts += ["", "⚡ <b>Gün içi momentum</b> (NY seansı)"] + \
                      [f"{mk}: {report.noise_line(d)}" for mk, d in self.noise.items()]
         for a in self.latest.values():
             if isinstance(a, Analysis):
                 parts += ["", report.analysis_msg(a, compact=True)]
         if kind == "kapanis":
             ps = self.paper.stats(1)
-            parts += ["", "📒 Bugünkü kâğıt momentum: " + " · ".join(
-                f"{mk} {v['n']} işlem brüt {v['gross'] * 100:+.2f}%" for mk, v in ps.items())]
+            parts += ["", "📒 Bugünkü momentum sinyalleri: " + " · ".join(
+                f"{mk} {v['n']} işlem net {v['net'] * 100:+.2f}%" for mk, v in ps.items())]
+            ls = self.ledger.stats(1)
+            if ls:
+                parts.append("🧪 Bugünkü deneme sinyalleri: " + " · ".join(
+                    f"{k} {v['n']} işlem net {v['net_r']:+.2f}R" for k, v in ls.items()))
             st = learning.stats(self.store, 1)
             parts += ["", f"🧪 Bugün sonuçlanan kurulum: {st['all'].get('n', 0)}"
                       + (f" · ort {st['all']['avg_r']:+.2f}R" if st['all'].get('n') else "")]
@@ -200,7 +298,9 @@ class Engine:
         if cmd == "gun":
             if not self.noise or time.time() - self.last_scan > 600:
                 await self.scan()
-            return report.noise_msg(self.noise, self.paper.stats(30), self.paper.stats())
+            return report.daytrade_msg(self.noise, self.orb, await self.funding_now(),
+                                       self.paper.stats(30), self.paper.stats(),
+                                       self.ledger.stats(30), self.ledger.stats())
         if cmd == "plan":
             return await self.build_report("plan")
         if cmd == "kurulum":
@@ -237,6 +337,8 @@ class Engine:
             "news_feed": self.news.ok,
             "trend": {mk: (round(st.signal, 2), round(st.exposure, 2)) if st else None for mk, st in self.trend.items()},
             "noise": {mk: {"ready": d.ready, "position": d.position} for mk, d in self.noise.items()},
+            "orb": {mk: o.status for mk, o in self.orb.items()},
+            "funding_open": {mk: bool(self.store.get(f"fund:open:{mk}")) for mk in daytrade.FUND_MARKETS},
             "sources": {k: {"in_last_bar": [s.name for s in sts if s.in_last_bar],
                             "unreachable": {s.name: s.error for s in sts if s.error}}
                         for k, sts in self.data.status.items()},

@@ -47,6 +47,18 @@ SCHEMA = [
         exit DOUBLE PRECISION NOT NULL,
         gross DOUBLE PRECISION NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS signal_trades (
+        id TEXT PRIMARY KEY,
+        strategy TEXT NOT NULL,
+        market TEXT NOT NULL,
+        direction INTEGER NOT NULL,
+        opened DOUBLE PRECISION NOT NULL,
+        closed DOUBLE PRECISION NOT NULL,
+        entry DOUBLE PRECISION NOT NULL,
+        stop DOUBLE PRECISION NOT NULL,
+        exit DOUBLE PRECISION NOT NULL,
+        r DOUBLE PRECISION NOT NULL
+    )""",
     """CREATE TABLE IF NOT EXISTS journal (
         id BIGINT PRIMARY KEY,
         ts DOUBLE PRECISION NOT NULL,

@@ -307,9 +307,9 @@ def test_noise_area_breakout_goes_long_and_paper_logs(tmp_path):
     day2 = evaluate("BTC", cd, end)
     assert not day2.in_session and day2.position == 0 and day2.trades
     msgs = book.update(day2)
-    assert msgs and "kapandı" in msgs[0]
+    assert msgs and "KAPAT" in msgs[0] and "net" in msgs[0]
     st = book.stats()
-    assert st["BTC"]["n"] == 1 and st["BTC"]["gross"] > 0
+    assert st["BTC"]["n"] == 1 and st["BTC"]["gross"] > 0 and st["BTC"]["net"] < st["BTC"]["gross"]
 
 
 def test_noise_not_ready_without_history():
@@ -317,3 +317,85 @@ def test_noise_not_ready_without_history():
     cd = _noise_candles(days=5)
     day = evaluate("ETH", cd, int(cd.t[-5]) + 15 * 60_000)
     assert not day.ready and day.position == 0
+
+
+def _london_day(hi_break_bar=3, stop_after=None, lo_break=False):
+    """Londra 08:00–16:30 15 dk mumlar: aralık 100–101, sonra kırılım."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    lon = ZoneInfo("Europe/London")
+    start = datetime(2026, 11, 4, 8, 0, tzinfo=lon)  # çarşamba
+    t, o, h, l, c = [], [], [], [], []
+    for k in range(34):
+        if k == 0:
+            op, hi_, lo_, cl = 100.5, 101.0, 100.0, 100.5
+        elif k < hi_break_bar:
+            op, hi_, lo_, cl = 100.5, 100.9, 100.2, 100.5
+        elif k == hi_break_bar:
+            op, hi_, lo_, cl = (100.5, 100.6, 99.5, 99.6) if lo_break else (100.5, 101.6, 100.4, 101.5)
+        elif stop_after is not None and k == stop_after:
+            op, hi_, lo_, cl = 101.0, 101.2, 99.8, 99.9
+        else:
+            op = c[-1]
+            cl = op + (-0.1 if lo_break else 0.1)
+            hi_, lo_ = max(op, cl) + 0.05, min(op, cl) - 0.05
+        t.append(int((start + timedelta(minutes=15 * k)).timestamp() * 1000))
+        o.append(op); h.append(hi_); l.append(lo_); c.append(cl)
+    a = lambda x: np.array(x, dtype=float)  # noqa: E731
+    return Candles(np.array(t, dtype=np.int64), a(o), a(h), a(l), a(c), np.ones(len(t)))
+
+
+def test_orb_london_long_runs_to_close():
+    from quantum.daytrade import orb_evaluate
+    cd = _london_day()
+    o = orb_evaluate("BTC", cd, int(cd.t[1]) + 15 * 60_000)
+    assert o.status == "emir" and o.hi == 101.0 and o.lo == 100.0
+    o = orb_evaluate("BTC", cd, int(cd.t[3]) + 15 * 60_000)
+    assert o.status == "aktif" and o.direction == 1 and o.entry == 101.0 and o.stop == 100.0
+    o = orb_evaluate("BTC", cd, int(cd.t[-1]) + 15 * 60_000)
+    assert o.status == "kapandi" and o.r > 1
+
+
+def test_orb_stop_and_short():
+    from quantum.daytrade import orb_evaluate
+    cd = _london_day(stop_after=6)
+    o = orb_evaluate("BTC", cd, int(cd.t[-1]) + 15 * 60_000)
+    assert o.status == "stop" and o.r == -1.0
+    cd = _london_day(lo_break=True)
+    o = orb_evaluate("BTC", cd, int(cd.t[-1]) + 15 * 60_000)
+    assert o.direction == -1 and o.entry == 100.0 and o.stop == 101.0
+
+
+def test_funding_rank_and_signal():
+    from quantum.daytrade import funding_progress, funding_rank, funding_signal
+    hours = np.arange(800, dtype=np.int64) * 3_600_000
+    rates = np.full(800, 0.00001)
+    rates[-30:] = 0.001                                   # son saatlerde aşırı yüksek fonlama
+    assert funding_rank(hours, rates, int(hours[-1]) + 3_600_000 * 2) > 0.95
+    n = 40 * 4
+    t = int(hours[-1]) + 3_600_000 * 2 - (n - 1) * 900_000 + np.arange(n, dtype=np.int64) * 900_000
+    c = np.full(n, 100.0)
+    cd = Candles(t, c, c + 0.5, c - 0.5, c, np.ones(n))
+    sig = funding_signal(cd, n - 1, hours, rates)
+    assert sig["direction"] == -1 and sig["stop"] > sig["entry"] > sig["target"]
+    t2 = np.r_[t, t[-1] + 900_000]
+    c2 = np.r_[c, 100.0]
+    cd2 = Candles(t2, c2, np.r_[c + 0.5, sig["stop"] + 1], np.r_[c - 0.5, 99.0], c2, np.ones(n + 1))
+    res = funding_progress(sig, cd2, int(t2[-1]) + 900_000)
+    assert res["why"] == "stop" and res["r"] == -1.0
+
+
+def test_signal_ledger_and_daytrade_message(tmp_path):
+    from quantum.daytrade import orb_evaluate
+    from quantum.paper import SignalLedger, cost_label
+    assert cost_label(0.0001) == "%0,01/yön" and cost_label(0.0005) == "%0,05/yön"
+    led = SignalLedger(Store(str(tmp_path / "s.db")), cost=0.0001)
+    net = led.record("x", "Londra kırılımı", "BTC", 1, 0, 101.0, 100.0, 103.0, 2.0)
+    assert 1.9 < net < 2.0 and led.stats()["Londra kırılımı BTC"]["n"] == 1
+    cd = _london_day()
+    o = orb_evaluate("BTC", cd, int(cd.t[3]) + 15 * 60_000)
+    for m in (report.orb_plan_msg(o), report.orb_entry_msg(o)):
+        assert "LONDRA" in m
+    msg = report.daytrade_msg({}, {"BTC": o}, {"BTC": {"rank": 0.97, "open": None}}, {}, {"BTC": {"n": 0}},
+                              led.stats(30), led.stats())
+    assert "SHORT bölgesi" in msg and "Londra kırılımı BTC" in msg

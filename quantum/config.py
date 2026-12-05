@@ -96,9 +96,13 @@ class Settings:
     report_times_utc: str = field(default_factory=lambda: _env("REPORT_TIMES_UTC", "06:30,12:00,20:30"))
     # Anlık kurulum bildirimleri: strateji doğrulanana kadar varsayılan KAPALI (kurulumlar yine kaydedilir ve ölçülür).
     alerts_enabled: bool = field(default_factory=lambda: _env("ALERTS_ENABLED", "0") == "1")
-    # Gün içi momentum (kâğıt test) ve trend sinyali değişim bildirimleri
+    # Gün içi sinyaller: gürültü alanı momentumu (BTC/ETH NY), deneme: Londra kırılımı (BTC) ve fonlama aşırılığı
     noise_alerts: bool = field(default_factory=lambda: _env("NOISE_ALERTS", "1") != "0")
-    trend_alerts: bool = field(default_factory=lambda: _env("TREND_ALERTS", "1") != "0")
+    trial_alerts: bool = field(default_factory=lambda: _env("TRIAL_ALERTS", "1") != "0")
+    # Uzun vadeli trend: gün içi tarza uymadığı için bildirim varsayılan kapalı (/trend ile görülür)
+    trend_alerts: bool = field(default_factory=lambda: _env("TREND_ALERTS", "0") == "1")
+    # İşlem başı tek yön maliyet (komisyon + kayma, oran). Net sonuçlar bununla hesaplanır. 0.0001 = %0,01
+    trade_cost: float = field(default_factory=lambda: float(_env("TRADE_COST", "0.0001") or 0.0001))
     min_alert_grade: str = field(default_factory=lambda: _env("MIN_ALERT_GRADE", "A"))
     news_filter: bool = field(default_factory=lambda: _env("NEWS_FILTER", "1") != "0")
     # DRY_RUN=1: Telegram'a hiçbir şey gönderilmez, mesajlar yalnız log'a yazılır (kurulum testi için).

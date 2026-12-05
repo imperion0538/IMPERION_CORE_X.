@@ -244,24 +244,146 @@ def noise_line(day) -> str:
     return s
 
 
-def noise_msg(days: dict, stats: dict, stats_all: dict) -> str:
-    lines = ["⚡ <b>Gün içi momentum</b> — gürültü alanı (Zarattini 2024), kripto NY seansı 09:30–16:00 NY",
-             "<i>Kâğıt ileri test: gerçek emir yok. Araştırma: brüt kârlı, ancak yalnız düşük maliyetle "
-             "(≤ %0,02/yön, limit emir) net kârlı; piyasa emriyle zararda.</i>"]
+def _hm_tr(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, TR).strftime("%H:%M")
+
+
+def _local_tr(tz: str, h: int, m: int) -> str:
+    from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo(tz))
+    return now.replace(hour=h, minute=m, second=0, microsecond=0).astimezone(TR).strftime("%H:%M")
+
+
+def _cost() -> str:
+    from .paper import cost_label
+    return cost_label()
+
+
+def orb_plan_msg(o) -> str:
+    risk = (o.hi - o.lo) / o.hi * 100
+    return (f"⏱ <b>DENEME · LONDRA KIRILIMI · {o.market}</b>\n"
+            f"Açılış aralığı (08:00–08:15 Londra): {px(o.market, o.lo)} – {px(o.market, o.hi)} "
+            f"(genişlik %{risk:.2f})\n"
+            f"🟢 LONG: {px(o.market, o.hi)} üstüne çıkarsa gir · stop {px(o.market, o.lo)}\n"
+            f"🔴 SHORT: {px(o.market, o.lo)} altına inerse gir · stop {px(o.market, o.hi)}\n"
+            f"İlk tetiklenen geçerli, diğerini iptal et. Giriş penceresi TR {_hm_tr(o.window_end_ms)}'e kadar. "
+            f"Hedef yok; stop olmazsa TR {_hm_tr(o.close_ms)}'de (16:30 Londra) kapat.\n"
+            f"<i>Test: son test +0,34R/işlem (%0,01/yön), kazanma ~%20 — kâr az sayıdaki büyük günden gelir. "
+            f"Deneme: canlıda ölçülüyor. Bot emir vermez.</i>")
+
+
+def orb_entry_msg(o) -> str:
+    side = "🟢 LONG" if o.direction == 1 else "🔴 SHORT"
+    return (f"🚀 <b>DENEME · LONDRA KIRILIMI · {o.market} {side} TETİKLENDİ</b>\n"
+            f"Giriş {px(o.market, o.entry)} · stop {px(o.market, o.stop)} · hedef yok\n"
+            f"Kapanış: stop olmazsa TR {_hm_tr(o.close_ms)} (16:30 Londra).")
+
+
+def orb_end_msg(o, net_r: float) -> str:
+    icon = "✅" if net_r > 0 else "❌"
+    why = "stop" if o.status == "stop" else "16:30 Londra kapanışı"
+    return (f"{icon} <b>DENEME · LONDRA KIRILIMI · {o.market} kapandı</b> ({why})\n"
+            f"Giriş {px(o.market, o.entry)} → çıkış {px(o.market, o.exit)} · brüt {o.r:+.2f}R · "
+            f"net {net_r:+.2f}R ({_cost()})")
+
+
+def orb_cancel_msg(o) -> str:
+    why = "aynı mumda iki yön de kırıldı" if o.status == "iptal" else "giriş penceresinde kırılım olmadı"
+    return f"➖ <b>DENEME · LONDRA KIRILIMI · {o.market}</b>: bugün işlem yok ({why}). Bekleyen emirleri iptal et."
+
+
+def funding_entry_msg(mk: str, s: dict) -> str:
+    side = "🟢 LONG" if s["direction"] == 1 else "🔴 SHORT"
+    crowd = "longlar aşırı kalabalık (fonlama çok yüksek)" if s["direction"] == -1 else \
+        "shortlar aşırı kalabalık (fonlama çok düşük)"
+    return (f"🧲 <b>DENEME · FONLAMA AŞIRILIĞI · {mk} {side}</b>\n"
+            f"Giriş ≈ {px(mk, s['entry'])} · stop {px(mk, s['stop'])} · hedef {px(mk, s['target'])} (2R)\n"
+            f"Neden: {crowd} — 24s ortalama fonlama son 30 günün %{s['rank'] * 100:.0f} diliminde.\n"
+            f"En geç 24 saat sonra (TR {_hm_tr(s['end_ms'])}) kapat.\n"
+            f"<i>Doğrulama yalnız 44 işlem (+0,46R, %0,01/yön): umut verici, kanıt değil. Bot emir vermez.</i>")
+
+
+def funding_end_msg(mk: str, tr: dict, res: dict, net_r: float) -> str:
+    icon = "✅" if net_r > 0 else "❌"
+    return (f"{icon} <b>DENEME · FONLAMA · {mk} kapandı</b> ({res['why']})\n"
+            f"Giriş {px(mk, tr['entry'])} → çıkış {px(mk, res['exit'])} · brüt {res['r']:+.2f}R · "
+            f"net {net_r:+.2f}R ({_cost()})")
+
+
+def funding_line(mk: str, f: dict) -> str:
+    rank = f.get("rank")
+    r = f"fonlama sırası %{rank * 100:.0f}" if rank is not None else "fonlama verisi yok"
+    zone = ""
+    if rank is not None:
+        zone = " → SHORT bölgesi" if rank >= 0.95 else " → LONG bölgesi" if rank <= 0.05 else " (nötr; sinyal ≥%95 / ≤%5)"
+    op = f.get("open")
+    if op:
+        zone += (f" · AÇIK {'LONG' if op['direction'] == 1 else 'SHORT'} {px(mk, op['entry'])}, "
+                 f"stop {px(mk, op['stop'])}, hedef {px(mk, op['target'])}")
+    return r + zone
+
+
+def orb_line(o) -> str:
+    if o is None:
+        return "hesaplanmadı"
+    if o.hi is None:
+        return "aralık bekleniyor (08:00–08:15 Londra)"
+    rng = f"aralık {px(o.market, o.lo)} – {px(o.market, o.hi)}"
+    st = {"emir": "bekleyen emir", "aktif": f"AÇIK {'LONG' if o.direction == 1 else 'SHORT'} @ {px(o.market, o.entry or 0)}",
+          "stop": f"stop oldu ({o.r:+.2f}R)" if o.r is not None else "stop",
+          "kapandi": f"kapandı ({o.r:+.2f}R)" if o.r is not None else "kapandı",
+          "iptal": "iptal (iki yön)", "pencere": "kırılım olmadı"}.get(o.status, o.status)
+    return f"{rng} · {st}"
+
+
+def day_schedule_msg(funding: dict) -> str:
+    return "\n".join([
+        "⚡ <b>Bugünün gün içi sinyal takvimi</b> (TR saati)",
+        f"• {_local_tr('Europe/London', 8, 15)} — BTC Londra kırılımı: aralık belli olur, bekleyen emir seviyeleri gelir "
+        f"(deneme; giriş {_local_tr('Europe/London', 11, 15)}'e kadar, kapanış {_local_tr('Europe/London', 16, 30)})",
+        f"• {_local_tr('America/New_York', 9, 30)}–{_local_tr('America/New_York', 16, 0)} — BTC/ETH gürültü alanı "
+        "momentumu: yarım saatte bir karar, giriş/çıkış sinyali",
+        f"• {_local_tr('America/New_York', 9, 45)} — fonlama aşırılığı kontrolü (deneme)",
+    ] + [f"  {mk}: {funding_line(mk, f)}" for mk, f in funding.items()])
+
+
+def _row_pct(x: dict) -> str:
+    if not x.get("n"):
+        return "—"
+    return f"{x['n']} işlem · %{x['win'] * 100:.0f} kazanan · brüt {x['gross'] * 100:+.1f}% · net {x['net'] * 100:+.1f}%"
+
+
+def _row_r(x: dict | None) -> str:
+    if not x or not x.get("n"):
+        return "—"
+    return f"{x['n']} işlem · %{x['win'] / x['n'] * 100:.0f} kazanan · net {x['net_r']:+.2f}R"
+
+
+def daytrade_msg(days: dict, orb: dict, funding: dict, stats: dict, stats_all: dict,
+                 lstats: dict, lstats_all: dict) -> str:
+    lines = [f"⚡ <b>Gün içi sinyaller</b> · net hesap {_cost()}", "",
+             "<b>1) Gürültü alanı momentumu</b> — BTC/ETH, NY seansı 09:30–16:00 NY",
+             "<i>Test (2023–2026, %0,01/yön): ETH yıllık +%21,5 Sharpe 1,0 · BTC +%5,7 Sharpe 0,4.</i>"]
     for mk, d in days.items():
-        lines += ["", f"<b>{mk}</b>: {noise_line(d)}"]
+        lines.append(f"<b>{mk}</b>: {noise_line(d)}")
+        if d and d.position and d.upper:
+            lvl = max(d.upper, d.vwap) if d.position == 1 else min(d.lower, d.vwap)
+            lines.append(f"   giriş {d.entry:,.2f} · çıkış seviyesi (30 dk kapanış) {lvl:,.2f}")
         if d and d.trades:
-            lines.append("Bugün: " + " · ".join(f"{'L' if t['d'] == 1 else 'S'} {t['ret'] * 100:+.2f}%"
-                                                for t in d.trades))
-    lines += ["", "<b>Kâğıt sonuçlar</b> (son 30 gün · tüm zamanlar)"]
+            lines.append("   bugün: " + " · ".join(f"{'L' if t['d'] == 1 else 'S'} {t['ret'] * 100:+.2f}%"
+                                                  for t in d.trades))
     for mk in stats_all:
-        a, b = stats.get(mk, {"n": 0}), stats_all[mk]
-        def row(x):
-            if not x.get("n"):
-                return "—"
-            return (f"{x['n']} işlem · %{x['win'] * 100:.0f} · brüt {x['gross'] * 100:+.1f}% · "
-                    f"maker {x['maker %0,02'] * 100:+.1f}% · taker {x['taker %0,05'] * 100:+.1f}%")
-        lines.append(f"{mk}: {row(a)}  |  {row(b)}")
+        lines.append(f"{mk} 30 gün: {_row_pct(stats.get(mk, {}))} | tümü: {_row_pct(stats_all[mk])}")
+    lines += ["", "<b>2) Londra açılış kırılımı</b> — BTC (deneme)"]
+    for mk, o in orb.items():
+        lines.append(f"<b>{mk}</b>: {orb_line(o)}")
+    lines += ["", "<b>3) Fonlama aşırılığı</b> — BTC/ETH, ters yön (deneme)"]
+    lines += [f"<b>{mk}</b>: {funding_line(mk, f)}" for mk, f in funding.items()]
+    keys = sorted(set(lstats_all))
+    if keys:
+        lines += ["", "<b>Deneme sonuçları</b> (30 gün | tümü)"]
+        lines += [f"{k}: {_row_r(lstats.get(k))} | {_row_r(lstats_all[k])}" for k in keys]
+    lines += ["", "<i>Bot emir vermez; sonuçlar sinyal fiyatlarından sanal hesaplanır.</i>"]
     return "\n".join(lines)
 
 
@@ -273,9 +395,10 @@ HELP_MSG = """⚛️ <b>IMPERION QUANTUM</b> — BTC · ETH · NASDAQ · GOLD
 /istatistik — strateji laboratuvarı (gerçek sonuçlar)
 /agirlik — öğrenilmiş model ağırlıkları
 /kaynak — veri kaynaklarının anlık durumu
-/trend — uzun vadeli trend sinyalleri (BTC, ETH, Nasdaq, altın)
-/gun — gün içi momentum durumu + kâğıt test sonuçları
+/gun — gün içi sinyaller: momentum, Londra kırılımı, fonlama + sonuçlar
+/trend — uzun vadeli trend (bilgi amaçlı, bildirim yok)
 /sessiz · /aktif — anlık kurulum bildirimlerini kapat / aç
 /yardim — bu mesaj
 
-Notlar: A+/A kurulum kuralı geçmiş testte kanıtlanmadı; anlık bildirimi varsayılan kapalı.\nKanıtlı olan: uzun vadeli trend (kripto). Gün içi momentum kâğıt testte."""
+Gün içi sinyaller otomatik gelir: BTC/ETH gürültü alanı momentumu (NY seansı), deneme olarak BTC Londra kırılımı ve fonlama aşırılığı.
+Notlar: A+/A kurulum kuralı geçmiş testte kanıtlanmadı; anlık bildirimi varsayılan kapalı. Bot emir vermez."""
