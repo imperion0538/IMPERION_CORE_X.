@@ -35,8 +35,8 @@ Doğrulama: BINANCE:BTCUSDT 15 dk, 2026-05-01 → 2026-12-05: momentum ve Londra
 koduyla birebir aynı (194 / 197 işlem). Fonlama için TradingView'deki Binance fonlama serisi (`…USDT.P_FR`)
 kullanılır; araştırma Hyperliquid fonlamasıyla yapıldığı için bu kısım yaklaşık karşılıktır.
 
-### IMPERION Pro
-`tradingview/imperion_pro.pine` (TradingView'de "IMPERION Pro") — kurulum katmanı. Mevcut grafiğin (ısı mumları, Kurutoga,
+### IMPERION Kurulum
+`tradingview/imperion_pro.pine` (TradingView'de "IMPERION Kurulum") — kurulum katmanı. Mevcut grafiğin (ısı mumları, Kurutoga,
 balina haritası) üstüne biner; mumlara ve ölçeğe dokunmaz. Gösterir: LONG/SHORT giriş etiketi, soluk işlem bölgesi
 (giriş → çıkış seviyesi), işlem sonucu, Londra aralığı, sağ kenarda bekleyen kurulum / açık işlem seviyeleri,
 küçük durum + geçmiş paneli ve `alert()` uyarıları. Yalnız 15 dk grafikte.

@@ -5,7 +5,7 @@
 //   MOM — gürültü alanı momentumu, NY seansı 09:30–16:00, yarım saatte bir karar, en geç 16:00 kapat
 //   LON — Londra açılış kırılımı, aralık 08:00–08:15, 08:15–11:15 ilk kırılım, stop karşı uç, 16:30 kapat
 // Emir vermez. Yatırım tavsiyesi değildir.
-indicator("IMPERION Pro", shorttitle = "IMPERION Pro", overlay = true, max_labels_count = 500, max_boxes_count = 500, max_lines_count = 100)
+indicator("IMPERION Kurulum", shorttitle = "IMPERION Kurulum", overlay = true, max_labels_count = 500, max_boxes_count = 500, max_lines_count = 100)
 
 // ================================================================== girdiler
 G1 = "Kurulumlar"
@@ -275,7 +275,7 @@ var table tb = table.new(pos, 3, 4, bgcolor = color.new(#ffffff, 0), frame_color
 f_cell(c, r, t, col, bold) =>
     table.cell(tb, c, r, t, text_color = col, text_size = bold ? size.small : size.tiny, text_halign = text.align_left)
 if showPanel and barstate.islast
-    f_cell(0, 0, "IMPERION Pro", cInk, true)
+    f_cell(0, 0, "IMPERION Kurulum", cInk, true)
     f_cell(1, 0, tfOK ? "durum" : "15 dk grafiğe geçin", tfOK ? cMute : cShort, false)
     f_cell(2, 0, tfOK ? "geçmiş" : "", cMute, false)
     string mT = inNY ? (na(up) ? "ilk karar 10:00 NY" : "bekliyor") : "seans 09:30 NY"
