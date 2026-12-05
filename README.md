@@ -7,6 +7,18 @@ istendiğinde analiz yapar ve her kurulumun gerçek sonucunu takip ederek strate
 > **Sistem işlem açmaz, kapatmaz, hiçbir aracı kuruma / hesaba bağlanmaz.** Yön, giriş, stop ve hedef verir;
 > işlem kararı kullanıcınındır. Analizler yatırım tavsiyesi değildir.
 
+## Ne kanıtlandı, ne kanıtlanmadı (araştırma özeti)
+
+| Modül | Durum | Kanıt |
+|---|---|---|
+| **Uzun vadeli trend** (`quantum/trend.py`) | ✅ Kripto için kanıtlı avantaj | BTC 2017–2026 Sharpe 1,39 (al-tut 0,74), ETH 1,07 (0,65); üç alt dönemin hepsinde üstün. Nasdaq/altında getiri artırmaz, düşüşü ~yarıya indirir (risk filtresi). `research/TREND.md` |
+| **Gün içi momentum** — gürültü alanı (`quantum/noise.py`) | 🟡 Kâğıt ileri testte | Zarattini, Aziz, Barbon (2024). BTC/ETH NY seansında brüt kârlı ve tutarlı; net kâr yalnız ≤ %0,02/yön maliyette. `research/LITERATURE.md` |
+| A+/A kurulum kuralı (kuantum motoru) | ❌ Kanıtlanmadı | 45 günlük testte veri kaynağına göre işaret değiştirdi; anlık bildirimi varsayılan kapalı |
+| Açılış kırılımı, likidite süpürme, VWAP geri çekilme, ilk yarım saat momentumu, BTC 21–23 UTC saat etkisi | ❌ Elendi | 3 yıllık veride, 60/20/20 doğrulama veya yayındaki parametrelerle maliyet sonrası zararda. `research/RESULTS.md`, `research/LITERATURE.md` |
+
+Kâğıt defter (`quantum/paper.py`) gün içi momentumun her canlı kararını sanal olarak kaydeder (gerçek emir yok) ve
+sonucu maker (%0,02) ve taker (%0,05) maliyetleriyle ayrı ayrı gösterir: `/gun`.
+
 ## Veri kaynakları (çok borsalı uzlaşı, anahtarsız public API)
 
 | Piyasa | Gerçek zamanlı kaynaklar | Yedek |
@@ -34,7 +46,7 @@ bu yüzden anlık kaynak olarak OKX'in 7/24 işlem gören US100 ve XAU kontratla
 | 2 | Özellik | `quantum/features.py` | Isı, regresyon Z, ATR, verimlilik, kompozit trend, VWAP, hacim Z |
 | 3 | Likidite | `quantum/liquidity.py` | PDH/PDL, Asya aralığı, 1S/4S swing, EQH/EQL, süpürmeler, TP hedefleri |
 | 4 | Kuantum motoru | `quantum/qengine.py` | Süperpozisyon → girişim → Born ölçümü; analog evren simülasyonu; entropi |
-| 5 | Strateji | `quantum/strategy.py` | Kurulum (giriş/stop/3 TP) ve not (A+/A/B) |
+| 5 | Strateji | `quantum/strategy.py`, `trend.py`, `noise.py`, `paper.py` | Kurulum + not; uzun vadeli trend; gün içi momentum; kâğıt defter |
 | 6 | Seans | `quantum/sessions.py` | Asya / Londra / New York |
 | 7 | Öğrenme | `quantum/learning.py` | Sonuç takibi, model × piyasa Bayesçi ağırlıkları, istatistik |
 | 8 | Teslim | `quantum/telegram.py`, `report.py` | Telegram bildirim + komutlar (Türkçe) |
@@ -60,7 +72,7 @@ Gerçek kuantum bilgisayar kullanılmaz; kuantum hesaplamanın fikirleri klasik 
 Geçmiş test: `python -m quantum.backtest 4300` (≈45 gün 15m).
 
 ## Telegram komutları
-`/analiz [btc|eth|nasdaq|gold]` · `/kurulum` · `/plan` · `/kaynak` · `/istatistik` · `/agirlik` · `/sessiz` · `/aktif` · `/yardim`
+`/analiz [btc|eth|nasdaq|gold]` · `/trend` · `/gun` · `/kurulum` · `/plan` · `/kaynak` · `/istatistik` · `/agirlik` · `/sessiz` · `/aktif` · `/yardim`
 
 Planlı raporlar UTC 06:30 (gün planı), 12:00 (NY öncesi) ve 20:30'da (gün sonu) gelir; TR saatiyle 09:30, 15:00, 23:30.
 Her pazar haftalık strateji laboratuvarı raporu gelir.
@@ -73,10 +85,20 @@ Her pazar haftalık strateji laboratuvarı raporu gelir.
 | `DATABASE_URL` | Railway Postgres referansı (`${{Postgres.DATABASE_URL}}`) |
 | `REPORT_TIMES_UTC` | Planlı rapor saatleri, örn. `06:30,12:00,20:30` |
 | `ALERTS_ENABLED` | `0` (varsayılan): anlık kurulum bildirimi gönderilmez, kurulumlar yalnız kaydedilip ölçülür. `1`: gönderilir. Telegram'dan `/aktif` · `/sessiz` ile de değişir |
+| `TREND_ALERTS` | `1` (varsayılan): günlük trend sinyali değişince bildirim |
+| `NOISE_ALERTS` | `1` (varsayılan): gün içi momentum kâğıt işlemlerini bildir |
 | `MIN_ALERT_GRADE` | `A` (A+ ve A gönderilir) veya `A+` |
 | `SCAN_SECONDS` | Tarama periyodu (varsayılan 300) |
 | `NEWS_FILTER` | `1` / `0`: yüksek etkili ABD haberi ±30 dk filtresi |
 | `DRY_RUN` | `1`: Telegram'a gönderme, mesajları yalnız log'a yaz |
+
+## Araştırma
+```bash
+python -m research.data        # uzun geçmiş veriyi indir (research/.cache)
+python -m research.run         # 4 strateji ailesi, 60/20/20 doğrulama
+python -m research.literature  # yayınlanmış gün içi stratejiler
+python -m research.trend       # uzun vadeli trend takibi
+```
 
 ## Geliştirme
 ```bash

@@ -6,9 +6,10 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from . import learning, report
+from . import learning, noise, report, trend
 from .config import ALIASES, MARKETS, settings
 from .data import MarketData, NewsCalendar
+from .paper import PaperBook
 from .storage import Store
 from .strategy import Analysis, analyse, analyse_all
 from .telegram import Telegram
@@ -28,6 +29,10 @@ class Engine:
         self.scan_errors = 0
         self.started = time.time()
         self.alerts_on = self.store.get("alerts_on", settings.alerts_enabled)
+        self.paper = PaperBook(self.store)
+        self.noise: dict[str, noise.NoiseDay] = {}
+        self.trend: dict[str, trend.TrendState | None] = {}
+        self.trend_at = 0.0
 
     def priors(self) -> dict[str, dict[str, float]]:
         return learning.priors(self.store)
@@ -48,6 +53,7 @@ class Engine:
                         and not learning.recently_alerted(self.store, s.market, s.direction))
                 if learning.record(self.store, s, alerted=send) and send:
                     await self.tg.send(report.setup_msg(s))
+        await self._noise_step()
         closed = await learning.resolve_open(self.store, self.data)
         for r in closed:
             if r.get("alerted"):
@@ -56,11 +62,47 @@ class Engine:
                                    f"<b>{r['outcome_r']:+.2f}R</b>\n<i>Plan simülasyonu (TP1 %50 · TP2 %40 · "
                                    f"TP3 %10, stop taşıma ile).</i>")
 
+    async def _noise_step(self) -> None:
+        now_ms = int(time.time() * 1000)
+        for mk in noise.NOISE_MARKETS:
+            try:
+                cd = await self.data.candles(mk, "15m", 3000)
+                day = noise.evaluate(mk, cd, now_ms)
+            except Exception:  # noqa: BLE001
+                log.exception("gürültü alanı %s", mk)
+                continue
+            self.noise[mk] = day
+            for msg in self.paper.update(day):
+                if settings.noise_alerts:
+                    await self.tg.send(msg)
+
+    async def refresh_trend(self, force: bool = False) -> None:
+        if not force and time.time() - self.trend_at < 3600:
+            return
+        self.trend_at = time.time()
+        for mk in MARKETS:
+            try:
+                dates, closes = await trend.fetch_daily(self.data, mk)
+                st = trend.compute(mk, dates, closes)
+            except Exception:  # noqa: BLE001
+                log.exception("trend %s", mk)
+                continue
+            self.trend[mk] = st
+            if st is None:
+                continue
+            prev = self.store.get(f"trend:sig:{mk}")
+            self.store.set(f"trend:sig:{mk}", st.signal)
+            if prev is not None and prev != st.signal and settings.trend_alerts:
+                arrow = "⬆️" if st.signal > prev else "⬇️"
+                await self.tg.send(f"{arrow} <b>Trend sinyali değişti · {mk}</b> ({st.date} kapanışı)\n"
+                                   f"{prev:+.2f} → {st.signal:+.2f} · {report.trend_line(st)}\n/trend")
+
     async def scan_loop(self) -> None:
         while True:
             try:
                 await self.scan()
                 self.scan_errors = 0
+                await self.refresh_trend()
             except Exception:  # noqa: BLE001
                 self.scan_errors += 1
                 log.exception("tarama hatası")
@@ -112,10 +154,21 @@ class Engine:
         if up:
             parts += ["", "📰 <b>Yüksek etkili ABD haberleri (24s)</b>"] + \
                      [f"• {report.tr_time(ts)} TR — {t}" for ts, t in up[:6]]
+        if kind == "plan":
+            await self.refresh_trend()
+            if self.trend:
+                parts += ["", "📈 <b>Uzun vadeli trend</b>"] + [f"{mk}: {report.trend_line(st)}"
+                                                              for mk, st in self.trend.items()]
+        if self.noise:
+            parts += ["", "⚡ <b>Gün içi momentum</b> (kâğıt test, NY seansı)"] + \
+                     [f"{mk}: {report.noise_line(d)}" for mk, d in self.noise.items()]
         for a in self.latest.values():
             if isinstance(a, Analysis):
                 parts += ["", report.analysis_msg(a, compact=True)]
         if kind == "kapanis":
+            ps = self.paper.stats(1)
+            parts += ["", "📒 Bugünkü kâğıt momentum: " + " · ".join(
+                f"{mk} {v['n']} işlem brüt {v['gross'] * 100:+.2f}%" for mk, v in ps.items())]
             st = learning.stats(self.store, 1)
             parts += ["", f"🧪 Bugün sonuçlanan kurulum: {st['all'].get('n', 0)}"
                       + (f" · ort {st['all']['avg_r']:+.2f}R" if st['all'].get('n') else "")]
@@ -141,6 +194,13 @@ class Engine:
             if not self.data.status or time.time() - self.last_scan > 600:
                 await self.scan()
             return report.sources_msg(self.data.status)
+        if cmd == "trend":
+            await self.refresh_trend(force=not self.trend)
+            return report.trend_msg(self.trend)
+        if cmd == "gun":
+            if not self.noise or time.time() - self.last_scan > 600:
+                await self.scan()
+            return report.noise_msg(self.noise, self.paper.stats(30), self.paper.stats())
         if cmd == "plan":
             return await self.build_report("plan")
         if cmd == "kurulum":
@@ -175,6 +235,8 @@ class Engine:
             "scan_errors": self.scan_errors, "telegram": self.tg.enabled, "dry_run": self.tg.dry_run,
             "alerts_on": self.alerts_on, "db": "postgres" if self.store.pg else "sqlite",
             "news_feed": self.news.ok,
+            "trend": {mk: (round(st.signal, 2), round(st.exposure, 2)) if st else None for mk, st in self.trend.items()},
+            "noise": {mk: {"ready": d.ready, "position": d.position} for mk, d in self.noise.items()},
             "sources": {k: {"in_last_bar": [s.name for s in sts if s.in_last_bar],
                             "unreachable": {s.name: s.error for s in sts if s.error}}
                         for k, sts in self.data.status.items()},

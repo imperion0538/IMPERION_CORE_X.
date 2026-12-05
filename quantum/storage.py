@@ -37,6 +37,16 @@ SCHEMA = [
         v TEXT NOT NULL,
         updated DOUBLE PRECISION NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS paper_trades (
+        id TEXT PRIMARY KEY,
+        market TEXT NOT NULL,
+        direction INTEGER NOT NULL,
+        opened DOUBLE PRECISION NOT NULL,
+        closed DOUBLE PRECISION NOT NULL,
+        entry DOUBLE PRECISION NOT NULL,
+        exit DOUBLE PRECISION NOT NULL,
+        gross DOUBLE PRECISION NOT NULL
+    )""",
     """CREATE TABLE IF NOT EXISTS journal (
         id BIGINT PRIMARY KEY,
         ts DOUBLE PRECISION NOT NULL,

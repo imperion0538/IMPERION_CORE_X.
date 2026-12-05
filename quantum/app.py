@@ -64,7 +64,21 @@ def health():
 @app.get("/")
 def root():
     return {"name": "IMPERION QUANTUM", "panel": "/panel", "health": "/health",
-            "api": ["/api/analysis", "/api/analysis/{btc|eth|nasdaq|gold}", "/api/setups", "/api/stats"]}
+            "api": ["/api/analysis", "/api/analysis/{btc|eth|nasdaq|gold}", "/api/setups", "/api/stats",
+                    "/api/trend", "/api/momentum"]}
+
+
+@app.get("/api/trend")
+def trend_api():
+    e = _eng()
+    return {mk: (st.__dict__ if st else None) for mk, st in e.trend.items()}
+
+
+@app.get("/api/momentum")
+def momentum_api():
+    e = _eng()
+    return {"today": {mk: {k: v for k, v in d.__dict__.items()} for mk, d in e.noise.items()},
+            "paper_30d": e.paper.stats(30), "paper_all": e.paper.stats()}
 
 
 @app.get("/api/analysis")
@@ -125,6 +139,10 @@ def panel():
 <ul>{st or "<li class='muted'>Aktif A+/A kurulum yok</li>"}</ul></div>""")
     news = "<br>".join(f"📰 {html.escape(report.tr_time(ts))} TR — {html.escape(t)}" for ts, t in e.news.upcoming(24)[:5])
     acc = news or "Önümüzdeki 24 saatte yüksek etkili ABD haberi yok."
+    tr_rows = "".join(f"<div>{html.escape(mk)}: {html.escape(report.trend_line(st))}</div>" for mk, st in e.trend.items())
+    nz_rows = "".join(f"<div>{html.escape(mk)}: {html.escape(report.noise_line(d))}</div>" for mk, d in e.noise.items())
+    acc += (f"<h3>📈 Uzun vadeli trend (long/nakit)</h3>{tr_rows or '<div class=muted>hesaplanıyor</div>'}"
+            f"<h3>⚡ Gün içi momentum (kâğıt test)</h3>{nz_rows or '<div class=muted>hesaplanıyor</div>'}")
     age = int(time.time() - e.last_scan) if e.last_scan else -1
     return f"""<!doctype html><html lang='tr'><head><meta charset='utf-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='60'>
@@ -138,7 +156,7 @@ h1{{font-size:20px;margin:0 0 4px}}.grid{{display:grid;gap:14px;grid-template-co
 .row{{display:grid;grid-template-columns:110px 1fr 40px;gap:8px;align-items:center;font-size:13px;margin:3px 0}}
 .bar{{background:#7aa2ff22;border-radius:4px;height:8px}}.bar i{{display:block;height:8px;background:var(--acc);border-radius:4px}}
 ul{{padding-left:18px;margin:8px 0 0}}.long{{color:var(--long)}}.short{{color:var(--short)}}.bad{{color:var(--short)}}
-.acc{{background:var(--card);border-radius:12px;padding:12px 14px;margin:12px 0}}</style></head><body>
+.acc{{background:var(--card);border-radius:12px;padding:12px 14px;margin:12px 0}}h3{{font-size:14px;margin:10px 0 4px}}</style></head><body>
 <h1>⚛️ IMPERION QUANTUM</h1><div class='muted'>Son tarama {age} sn önce · sayfa 60 sn'de yenilenir</div>
 <div class='acc'>{acc}</div><div class='grid'>{''.join(cards)}</div>
 <p class='muted'>Kaynak: çok borsalı uzlaşı — Coinbase, Binance, OKX, Bybit, Hyperliquid, Gemini (spot + vadeli); Nasdaq/Altın: OKX US100 / XAU, Coinbase altın vadeli (yedek: Yahoo). Karar destek bilgisidir, yatırım tavsiyesi değildir.</p></body></html>"""

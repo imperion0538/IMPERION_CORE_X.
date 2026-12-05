@@ -258,3 +258,62 @@ def test_markets_have_unique_feeds():
         names = [f.name for f in mk.feeds]
         assert len(names) == len(set(names)) and not mk.feeds[0].backup
         assert all((f.venue, f.kind) in FETCHERS for f in mk.feeds)
+
+
+def test_trend_compute():
+    from quantum.trend import compute
+    up = 100 * np.exp(np.linspace(0, 0.8, 300) + np.random.default_rng(1).normal(0, 0.01, 300))
+    st = compute("BTC", [f"d{i}" for i in range(300)], up)
+    assert st.signal == 1.0 and 0 < st.exposure <= 1.5 and st.label == "GÜÇLÜ YUKARI"
+    dn = compute("GOLD", [f"d{i}" for i in range(300)], up[::-1])
+    assert dn.signal == -1.0 and dn.exposure == 0.0
+    assert compute("BTC", ["d"] * 50, up[:50]) is None
+
+
+def _noise_candles(days=16, breakout_last=True):
+    """NY seansı 15 dk mumlar: her gün 09:30–16:00, son gün güçlü yükseliş."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    ny = ZoneInfo("America/New_York")
+    t, o, h, l, c = [], [], [], [], []
+    p = 100.0
+    rng = np.random.default_rng(3)
+    for dd in range(days):
+        start = datetime(2026, 11, 2, 9, 30, tzinfo=ny) + timedelta(days=dd)
+        for k in range(26):
+            step = 0.35 if (breakout_last and dd == days - 1) else rng.normal(0, 0.15)
+            op = p
+            p = p + step
+            t.append(int((start + timedelta(minutes=15 * k)).timestamp() * 1000))
+            o.append(op)
+            c.append(p)
+            h.append(max(op, p) + 0.05)
+            l.append(min(op, p) - 0.05)
+    a = lambda x: np.array(x, dtype=float)  # noqa: E731
+    return Candles(np.array(t, dtype=np.int64), a(o), a(h), a(l), a(c), np.ones(len(t)))
+
+
+def test_noise_area_breakout_goes_long_and_paper_logs(tmp_path):
+    from quantum.noise import evaluate
+    from quantum.paper import PaperBook
+    cd = _noise_candles()
+    mid = int(cd.t[-10]) + 15 * 60_000  # son günün ortası
+    day = evaluate("BTC", Candles(*(x[:-9] for x in (cd.t, cd.o, cd.h, cd.l, cd.c, cd.v))), mid)
+    assert day.ready and day.in_session and day.position == 1 and day.price > day.upper
+    book = PaperBook(Store(str(tmp_path / "p.db")))
+    msgs = book.update(day)
+    assert msgs and "LONG" in msgs[0]
+    end = int(cd.t[-1]) + 20 * 60_000  # 16:05 NY → seans bitti, pozisyon kapanır
+    day2 = evaluate("BTC", cd, end)
+    assert not day2.in_session and day2.position == 0 and day2.trades
+    msgs = book.update(day2)
+    assert msgs and "kapandı" in msgs[0]
+    st = book.stats()
+    assert st["BTC"]["n"] == 1 and st["BTC"]["gross"] > 0
+
+
+def test_noise_not_ready_without_history():
+    from quantum.noise import evaluate
+    cd = _noise_candles(days=5)
+    day = evaluate("ETH", cd, int(cd.t[-5]) + 15 * 60_000)
+    assert not day.ready and day.position == 0

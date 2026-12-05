@@ -205,15 +205,77 @@ def priors_msg(pr: dict[str, dict[str, float]]) -> str:
     return "\n".join(lines)
 
 
+def trend_line(st) -> str:
+    if st is None:
+        return "veri yetersiz"
+    icon = "🟢" if st.signal >= 0.75 else "🟡" if st.signal > 0 else "⚪" if st.signal == 0 else "🔴"
+    return f"{icon} {st.label} · önerilen maruziyet %{st.exposure * 100:.0f}"
+
+
+def trend_msg(states: dict) -> str:
+    from .trend import BACKTEST, LOOKBACKS, ROLE
+    lines = ["📈 <b>Uzun vadeli trend</b> (günlük kapanış, long/nakit)",
+             "<i>Kural: 20/50/100/200 günlük ortalamaların işaret ortalaması · %20 hedef oynaklık · "
+             "pozisyon günlerce taşınır.</i>"]
+    for mk, st in states.items():
+        lines.append("")
+        if st is None or isinstance(st, Exception):
+            lines.append(f"<b>{mk}</b> — veri alınamadı")
+            continue
+        smas = " ".join(f"{n}{'↑' if st.above[n] else '↓'}" for n in LOOKBACKS)
+        lines += [f"<b>{mk}</b> ({ROLE[mk]}) — {px(mk, st.close)} · {st.date}",
+                  f"{trend_line(st)}",
+                  f"Ortalamalar: {smas} · oynaklık %{st.vol * 100:.0f}",
+                  f"<i>Geçmiş test: {BACKTEST[mk]}</i>"]
+    lines += ["", "<i>Maruziyet = sermayenin oranı (ör. %35 → 10.000 $ için 3.500 $ pozisyon). Sinyal düşünce "
+                  "pozisyon azaltılır / kapatılır. Kripto için alfa, Nasdaq/altın için düşüş koruması.</i>"]
+    return "\n".join(lines)
+
+
+def noise_line(day) -> str:
+    if day is None:
+        return "hesaplanmadı"
+    if not day.ready:
+        return "geçmiş birikiyor (14 seans gerekir)"
+    if day.open is None:
+        return "NY seansı henüz açılmadı (09:30 NY)"
+    pos = {1: "🟢 LONG", -1: "🔴 SHORT", 0: "⚪ pozisyon yok"}[day.position]
+    s = f"{pos} · bant {day.lower:,.2f} – {day.upper:,.2f} · VWAP {day.vwap:,.2f}" if day.upper else pos
+    return s
+
+
+def noise_msg(days: dict, stats: dict, stats_all: dict) -> str:
+    lines = ["⚡ <b>Gün içi momentum</b> — gürültü alanı (Zarattini 2024), kripto NY seansı 09:30–16:00 NY",
+             "<i>Kâğıt ileri test: gerçek emir yok. Araştırma: brüt kârlı, ancak yalnız düşük maliyetle "
+             "(≤ %0,02/yön, limit emir) net kârlı; piyasa emriyle zararda.</i>"]
+    for mk, d in days.items():
+        lines += ["", f"<b>{mk}</b>: {noise_line(d)}"]
+        if d and d.trades:
+            lines.append("Bugün: " + " · ".join(f"{'L' if t['d'] == 1 else 'S'} {t['ret'] * 100:+.2f}%"
+                                                for t in d.trades))
+    lines += ["", "<b>Kâğıt sonuçlar</b> (son 30 gün · tüm zamanlar)"]
+    for mk in stats_all:
+        a, b = stats.get(mk, {"n": 0}), stats_all[mk]
+        def row(x):
+            if not x.get("n"):
+                return "—"
+            return (f"{x['n']} işlem · %{x['win'] * 100:.0f} · brüt {x['gross'] * 100:+.1f}% · "
+                    f"maker {x['maker %0,02'] * 100:+.1f}% · taker {x['taker %0,05'] * 100:+.1f}%")
+        lines.append(f"{mk}: {row(a)}  |  {row(b)}")
+    return "\n".join(lines)
+
+
 HELP_MSG = """⚛️ <b>IMPERION QUANTUM</b> — BTC · ETH · NASDAQ · GOLD
 
 /analiz [btc|eth|nasdaq|gold] — derin analiz (boş: dördü kısa)
-/kurulum — şu anki A+/A kurulumlar
+/kurulum — şu anki A+/A kurulumlar (doğrulanmadı, bilgi amaçlı)
 /plan — günün piyasa planı
 /istatistik — strateji laboratuvarı (gerçek sonuçlar)
 /agirlik — öğrenilmiş model ağırlıkları
 /kaynak — veri kaynaklarının anlık durumu
+/trend — uzun vadeli trend sinyalleri (BTC, ETH, Nasdaq, altın)
+/gun — gün içi momentum durumu + kâğıt test sonuçları
 /sessiz · /aktif — anlık kurulum bildirimlerini kapat / aç
 /yardim — bu mesaj
 
-Notlar: A = 1S+4S yönü + VWAP tarafı + hacim onayı · A+ = A + yüksek olasılık + pozitif analog beklenti + Londra/NY seansı"""
+Notlar: A+/A kurulum kuralı geçmiş testte kanıtlanmadı; anlık bildirimi varsayılan kapalı.\nKanıtlı olan: uzun vadeli trend (kripto). Gün içi momentum kâğıt testte."""
