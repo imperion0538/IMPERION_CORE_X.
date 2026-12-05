@@ -36,10 +36,9 @@ koduyla birebir aynı (194 / 197 işlem). Fonlama için TradingView'deki Binance
 kullanılır; araştırma Hyperliquid fonlamasıyla yapıldığı için bu kısım yaklaşık karşılıktır.
 
 ### IMPERION Pro
-`tradingview/imperion_pro.pine` (TradingView'de "IMPERION Pro"). Aynı iki ölçülmüş sinyal (momentum, Londra kırılımı)
-+ bağlam katmanı: ısı mumları (son 50 mumluk aralıktaki yer), Kurutoga yönü (3 katman + günlük), balina tükenme balonları.
-Bağlam yalnız bilgi amaçlıdır, sinyali filtrelemez (3 yıllık testte sonucu tutarlı biçimde iyileştirmedi).
-Sağ üstte 9 satırlık panel: anlık durum, bağlam, geçmiş net sonuç. Yalnız 15 dk grafikte sinyal verir.
+`tradingview/imperion_pro.pine` (TradingView'de "IMPERION Pro"). Sade görünüm, açık zemin için renkler, mumlara dokunmaz.
+Grafikte yalnız: momentum bantları, MOM / LON üçgenleri, çıkış ✕, Londra aralık kutusu. Bağlam (ısı, Kurutoga, balina)
+yalnız 5 satırlık panelde bilgi olarak; sinyali filtrelemez. Yalnız 15 dk grafikte sinyal verir.
 
 ## Veri kaynakları (çok borsalı uzlaşı, anahtarsız public API)
 

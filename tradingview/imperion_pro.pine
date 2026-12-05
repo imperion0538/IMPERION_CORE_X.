@@ -1,82 +1,56 @@
 //@version=6
-// IMPERION Pro — sinyal + bağlam
-// SİNYAL (ölçülmüş kurallar, yalnız 15 dk):
-//   • Momentum — gürültü alanı (Zarattini, Aziz, Barbon 2024), NY seansı 09:30–16:00 NY, yarım saatte bir karar
-//   • Londra kırılımı (deneme) — 08:00–08:15 Londra aralığı, 08:15–11:15 ilk kırılım, stop karşı uç, 16:30 kapat
-// BAĞLAM (bilgi, filtre değil — 3 yıllık testte sonucu tutarlı biçimde iyileştirmedi):
-//   • Isı mumları: fiyatın son 50 mumluk aralıktaki yeri (soğuk → sıcak)
-//   • Balina balonları: 7 mum tek yön + hacim patlaması (tükenme)
-//   • Kurutoga: fiyatın 14/21/28 mumluk ve günlük aralık ortasına göre yönü
-// Emir vermez. Yatırım tavsiyesi değildir.
-indicator("IMPERION Pro", shorttitle = "IMPERION Pro", overlay = true, max_labels_count = 500, max_boxes_count = 200)
+// IMPERION Pro — sade gün içi sinyal (yalnız 15 dk)
+//   • MOM  : gürültü alanı momentumu, NY seansı 09:30–16:00, yarım saatte bir karar
+//   • LON  : Londra açılış kırılımı, aralık 08:00–08:15, stop karşı uç, 16:30 kapat
+//   • Bağlam (ısı, Kurutoga, balina) yalnız panelde bilgi olarak — sinyali değiştirmez
+// Mumlara dokunmaz. Emir vermez. Yatırım tavsiyesi değildir.
+indicator("IMPERION Pro", shorttitle = "IMPERION Pro", overlay = true, max_labels_count = 500, max_boxes_count = 100)
 
-// ================================================================== girdiler
-G1 = "Sinyaller (15 dk)"
-showMom = input.bool(true, "Momentum (NY seansı)", group = G1)
-showLon = input.bool(true, "Londra kırılımı (deneme)", group = G1)
+G1 = "Sinyaller"
+showMom = input.bool(true, "Momentum (NY)", group = G1)
+showLon = input.bool(true, "Londra kırılımı", group = G1)
+showBands = input.bool(true, "Momentum bantları", group = G1)
 COST = input.float(0.01, "Tek yön maliyet (%)", minval = 0, step = 0.005, group = G1) / 100
-G2 = "Bağlam"
-showHeat = input.bool(true, "Isı mumları", group = G2)
-heatLen = input.int(50, "Isı uzunluğu", minval = 10, group = G2)
-showWhale = input.bool(true, "Balina balonları", group = G2)
-whaleMult = input.float(1.5, "Balon hacim eşiği (× ort.)", minval = 1.0, step = 0.25, group = G2)
-kurLen = input.int(14, "Kurutoga uzunluğu", minval = 5, group = G2)
-G3 = "Görünüm"
-showPanel = input.bool(true, "Panel", group = G3)
-panelPos = input.string("Sağ üst", "Panel yeri", options = ["Sağ üst", "Sağ alt", "Sol üst", "Sol alt"], group = G3)
-showLabels = input.bool(true, "İşlem etiketleri", group = G3)
-cCold = input.color(#00bcd4, "Isı: soğuk / orta / sıcak", inline = "hc", group = G3)
-cMid = input.color(#787b86, "", inline = "hc", group = G3)
-cHot = input.color(#ff5252, "", inline = "hc", group = G3)
-cLong = input.color(#26a69a, "Long / Short / Londra", inline = "lc", group = G3)
-cShort = input.color(#ef5350, "", inline = "lc", group = G3)
-cLon = input.color(#5c6bc0, "", inline = "lc", group = G3)
+G2 = "Görünüm"
+showPanel = input.bool(true, "Panel", group = G2)
+panelPos = input.string("Sağ üst", "Panel yeri", options = ["Sağ üst", "Sağ alt", "Sol üst", "Sol alt"], group = G2)
+darkBg = input.bool(false, "Koyu tema", group = G2)
+showWhale = input.bool(false, "Balina noktaları", group = G2)
+
+// açık zemin için renkler
+cLong = #089981
+cShort = #f23645
+cLon = #2962ff
+cGrey = #787b86
+cText = darkBg ? #d1d4dc : #131722
+cSub = darkBg ? #a3a6af : #5d606b
+cBg = darkBg ? #1e222d : #ffffff
+cLine = darkBg ? #363a45 : #e0e3eb
 
 tfOK = timeframe.isminutes and timeframe.multiplier == 15
 NYTZ = "America/New_York"
 LONTZ = "Europe/London"
-
 f_pct(x) => str.tostring(x * 100, "+0.00;-0.00") + "%"
 f_px(x) => str.tostring(x, format.mintick)
 
-// ================================================================== BAĞLAM
-// Isı
-hh = ta.highest(high, heatLen)
-ll = ta.lowest(low, heatLen)
-heat = hh != ll ? (close - ll) / (hh - ll) * 100 : 50.0
-heatCol = heat < 50 ? color.from_gradient(heat, 0, 50, cCold, cMid) : color.from_gradient(heat, 50, 100, cMid, cHot)
-barcolor(showHeat ? heatCol : na, title = "Isı mumları")
-heatWord = heat >= 80 ? "SICAK" : heat <= 20 ? "SOĞUK" : "nötr"
-
-// Kurutoga (3 katman + günlük, günlük değer önceki kapanmış günden — tekrar çizim yok)
+// ------------------------------------------------------------ bağlam (yalnız panel)
+heat = (close - ta.lowest(low, 50)) / math.max(ta.highest(high, 50) - ta.lowest(low, 50), syminfo.mintick) * 100
 f_mid(n) => (ta.highest(high, n) + ta.lowest(low, n)) / 2
-k1 = close - f_mid(kurLen)
-k2 = close - f_mid(math.round(kurLen * 1.5))
-k3 = close - f_mid(kurLen * 2)
-[dH, dL] = request.security(syminfo.tickerid, "D", [ta.highest(high, kurLen)[1], ta.lowest(low, kurLen)[1]], lookahead = barmerge.lookahead_on)
-kD = close - (dH + dL) / 2
-f_ar(x) => x > 0 ? "▲" : "▼"
-kurScore = math.sign(k1) + math.sign(k2) + math.sign(k3)
-kurWord = kurScore == 3 ? "YUKARI" : kurScore == -3 ? "AŞAĞI" : "karışık"
-
-// Balina tükenme balonları (Whalemap mantığı)
+kurScore = math.sign(close - f_mid(14)) + math.sign(close - f_mid(21)) + math.sign(close - f_mid(28))
 vAvg = ta.sma(volume, 7)
 upN = math.sum(close > close[1] ? 1 : 0, 7)
 dnN = math.sum(close < close[1] ? 1 : 0, 7)
-sellerExh = upN == 0 and volume > vAvg * whaleMult   // 7 mum düşüş + hacim: satıcı tükenmesi
-buyerExh = dnN == 0 and volume > vAvg * whaleMult    // 7 mum yükseliş + hacim: alıcı tükenmesi
-big = volume > vAvg * (whaleMult + 0.5)
-plotshape(showWhale and sellerExh and not big ? close : na, "Satıcı tükenmesi", shape.circle, location.absolute, color.new(cLong, 55), size = size.small)
-plotshape(showWhale and sellerExh and big ? close : na, "Satıcı tükenmesi (büyük)", shape.circle, location.absolute, color.new(cLong, 55), size = size.normal)
-plotshape(showWhale and buyerExh and not big ? close : na, "Alıcı tükenmesi", shape.circle, location.absolute, color.new(cShort, 55), size = size.small)
-plotshape(showWhale and buyerExh and big ? close : na, "Alıcı tükenmesi (büyük)", shape.circle, location.absolute, color.new(cShort, 55), size = size.normal)
+sellerExh = upN == 0 and volume > vAvg * 1.5
+buyerExh = dnN == 0 and volume > vAvg * 1.5
+plotshape(showWhale and sellerExh, "Satıcı tükenmesi", shape.circle, location.belowbar, color.new(cLong, 40), size = size.tiny)
+plotshape(showWhale and buyerExh, "Alıcı tükenmesi", shape.circle, location.abovebar, color.new(cShort, 40), size = size.tiny)
 var int whaleBar = na
 var int whaleDir = 0
 if sellerExh or buyerExh
     whaleBar := bar_index
     whaleDir := sellerExh ? 1 : -1
 
-// ================================================================== SİNYAL 1 — Momentum (gürültü alanı)
+// ------------------------------------------------------------ MOM — gürültü alanı
 SLOTS = 13
 LOOK = 14
 inNY = not na(time(timeframe.period, "0930-1600:1234567", NYTZ))
@@ -168,24 +142,16 @@ if inNY and not na(sStart)
             nNet += exitRet
             nPos := 0
 
-momVis = showMom and tfOK and inNY
-pUp = plot(momVis ? up : na, "Gürültü üst", color.new(cLong, 30), 1, plot.style_linebr)
-pLo = plot(momVis ? lo : na, "Gürültü alt", color.new(cShort, 30), 1, plot.style_linebr)
-fill(pUp, pLo, color.new(cMid, 92), "Gürültü alanı")
-plot(momVis ? vw : na, "Seans VWAP", color.new(color.orange, 30), 1, plot.style_linebr)
+momVis = showMom and showBands and tfOK and inNY
+plot(momVis ? up : na, "Üst bant", color.new(cLong, 40), 1, plot.style_linebr)
+plot(momVis ? lo : na, "Alt bant", color.new(cShort, 40), 1, plot.style_linebr)
 exitLvl = nPos == 1 ? math.max(up, vw) : nPos == -1 ? math.min(lo, vw) : na
-plot(momVis and nPos != 0 ? exitLvl : na, "Momentum çıkış seviyesi", color.new(color.white, 20), 1, plot.style_circles)
+plot(showMom and tfOK and nPos != 0 ? exitLvl : na, "Çıkış seviyesi", color.new(cGrey, 0), 1, plot.style_linebr)
+plotshape(showMom and tfOK and goLong, "MOM long", shape.triangleup, location.belowbar, cLong, text = "MOM", textcolor = cLong, size = size.small)
+plotshape(showMom and tfOK and goShort, "MOM short", shape.triangledown, location.abovebar, cShort, text = "MOM", textcolor = cShort, size = size.small)
+plotshape(showMom and tfOK and not na(exitRet) ? close : na, "MOM çıkış", shape.xcross, location.absolute, cGrey, size = size.tiny)
 
-ctxTxt = "ısı " + str.tostring(heat, "#") + " · Kur " + f_ar(k1) + f_ar(k2) + f_ar(k3)
-if showMom and tfOK and showLabels
-    if goLong
-        label.new(bar_index, low, "MOM LONG " + f_px(close) + "\n" + ctxTxt, color = color.new(cLong, 15), textcolor = color.white, style = label.style_label_up, size = size.small)
-    if goShort
-        label.new(bar_index, high, "MOM SHORT " + f_px(close) + "\n" + ctxTxt, color = color.new(cShort, 15), textcolor = color.white, style = label.style_label_down, size = size.small)
-    if not na(exitRet)
-        label.new(bar_index, exitDir == 1 ? high : low, "çık " + f_pct(exitRet), color = color.new(cMid, 30), textcolor = color.white, style = exitDir == 1 ? label.style_label_down : label.style_label_up, size = size.tiny)
-
-// ================================================================== SİNYAL 2 — Londra açılış kırılımı
+// ------------------------------------------------------------ LON — Londra kırılımı
 inRange = not na(time(timeframe.period, "0800-0815:1234567", LONTZ))
 inWin = not na(time(timeframe.period, "0815-1115:1234567", LONTZ))
 inTrade = not na(time(timeframe.period, "0815-1630:1234567", LONTZ))
@@ -219,7 +185,7 @@ else if inRange
 if inWin and oState == 0 and not na(oHi) and inRange[1]
     oState := 1
     if showLon and tfOK
-        oBox := box.new(oStart, oHi, lonClose, oLo, xloc = xloc.bar_time, border_color = color.new(cLon, 50), bgcolor = color.new(cLon, 90))
+        oBox := box.new(oStart, oHi, lonClose, oLo, xloc = xloc.bar_time, border_color = color.new(cLon, 60), bgcolor = color.new(cLon, 94))
 if oState == 2 and inTrade
     if (oDir == 1 and low <= oStop) or (oDir == -1 and high >= oStop)
         oR := f_netR(-1.0, oEntry, oStop)
@@ -247,79 +213,52 @@ if not na(oR)
     oNetR += oR
     oLastR := oR
     oState := 3
-if showLon and tfOK and showLabels
-    if oTrig
-        label.new(bar_index, oDir == 1 ? low : high, "LON " + (oDir == 1 ? "LONG " : "SHORT ") + f_px(oEntry) + "\nstop " + f_px(oStop), color = color.new(cLon, 15), textcolor = color.white, style = oDir == 1 ? label.style_label_up : label.style_label_down, size = size.small)
-    if not na(oR)
-        label.new(bar_index, oDir == 1 ? high : low, "LON " + str.tostring(oR, "+0.00;-0.00") + "R", color = color.new(oR > 0 ? cLong : cShort, 30), textcolor = color.white, style = oDir == 1 ? label.style_label_down : label.style_label_up, size = size.tiny)
+plotshape(showLon and tfOK and oTrig and oDir == 1, "LON long", shape.triangleup, location.belowbar, cLon, text = "LON", textcolor = cLon, size = size.small)
+plotshape(showLon and tfOK and oTrig and oDir == -1, "LON short", shape.triangledown, location.abovebar, cLon, text = "LON", textcolor = cLon, size = size.small)
+plotshape(showLon and tfOK and not na(oR) ? close : na, "LON çıkış", shape.xcross, location.absolute, cLon, size = size.tiny)
 
-// ================================================================== uyarılar ("Herhangi bir alert() çağrısı")
+// ------------------------------------------------------------ uyarılar ("Herhangi bir alert() çağrısı")
 if tfOK and showMom and goLong
-    alert(syminfo.ticker + " MOMENTUM LONG ≈ " + f_px(close) + " · çıkış: 30 dk kapanışı " + f_px(math.max(up, vw)) + " altı veya 16:00 NY · " + ctxTxt, alert.freq_once_per_bar_close)
+    alert(syminfo.ticker + " MOM LONG ≈ " + f_px(close) + " · çık: 30 dk kapanışı " + f_px(math.max(up, vw)) + " altı / 16:00 NY", alert.freq_once_per_bar_close)
 if tfOK and showMom and goShort
-    alert(syminfo.ticker + " MOMENTUM SHORT ≈ " + f_px(close) + " · çıkış: 30 dk kapanışı " + f_px(math.min(lo, vw)) + " üstü veya 16:00 NY · " + ctxTxt, alert.freq_once_per_bar_close)
+    alert(syminfo.ticker + " MOM SHORT ≈ " + f_px(close) + " · çık: 30 dk kapanışı " + f_px(math.min(lo, vw)) + " üstü / 16:00 NY", alert.freq_once_per_bar_close)
 if tfOK and showMom and not na(exitRet)
-    alert(syminfo.ticker + " MOMENTUM KAPAT @ " + f_px(close) + " · net " + f_pct(exitRet), alert.freq_once_per_bar_close)
-if tfOK and showLon and oState == 1 and inRange[1]
-    alert(syminfo.ticker + " LONDRA aralık " + f_px(oLo) + " – " + f_px(oHi) + " · LONG > " + f_px(oHi) + " / SHORT < " + f_px(oLo) + " · stop karşı uç · 16:30 Londra kapat", alert.freq_once_per_bar_close)
+    alert(syminfo.ticker + " MOM KAPAT @ " + f_px(close) + " · net " + f_pct(exitRet), alert.freq_once_per_bar_close)
 if tfOK and showLon and oTrig
-    alert(syminfo.ticker + " LONDRA " + (oDir == 1 ? "LONG" : "SHORT") + " tetiklendi · giriş " + f_px(oEntry) + " · stop " + f_px(oStop), alert.freq_once_per_bar_close)
+    alert(syminfo.ticker + " LON " + (oDir == 1 ? "LONG" : "SHORT") + " · giriş " + f_px(oEntry) + " · stop " + f_px(oStop) + " · 16:30 Londra kapat", alert.freq_once_per_bar_close)
 if tfOK and showLon and not na(oR)
-    alert(syminfo.ticker + " LONDRA kapandı · " + str.tostring(oR, "+0.00;-0.00") + "R", alert.freq_once_per_bar_close)
+    alert(syminfo.ticker + " LON KAPANDI · " + str.tostring(oR, "+0.00;-0.00") + "R", alert.freq_once_per_bar_close)
 
-// ================================================================== panel
+// ------------------------------------------------------------ panel (4 satır)
 pos = panelPos == "Sağ üst" ? position.top_right : panelPos == "Sağ alt" ? position.bottom_right : panelPos == "Sol üst" ? position.top_left : position.bottom_left
-var table tb = table.new(pos, 2, 9, bgcolor = color.new(#131722, 8), border_color = color.new(#2a2e39, 0), border_width = 1, frame_color = color.new(#2a2e39, 0), frame_width = 1)
+var table tb = table.new(pos, 2, 5, bgcolor = cBg, frame_color = cLine, frame_width = 1, border_color = cLine, border_width = 0)
 f_row(r, a, b, c) =>
-    table.cell(tb, 0, r, a, text_color = color.new(#b2b5be, 0), text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 0, r, a, text_color = cSub, text_size = size.small, text_halign = text.align_left)
     table.cell(tb, 1, r, b, text_color = c, text_size = size.small, text_halign = text.align_left)
 if showPanel and barstate.islast
-    table.cell(tb, 0, 0, "IMPERION Pro", text_color = color.white, text_size = size.normal, text_halign = text.align_left)
-    table.cell(tb, 1, 0, syminfo.ticker + " · " + timeframe.period + (timeframe.isminutes ? " dk" : ""), text_color = color.new(#b2b5be, 0), text_size = size.small, text_halign = text.align_left)
-    // sinyaller
-    string momTxt = "15 dk grafiğe geçin"
-    color momCol = color.yellow
-    if tfOK
-        if not showMom
-            momTxt := "kapalı"
-            momCol := cMid
-        else if nPos != 0
-            momTxt := (nPos == 1 ? "LONG @ " : "SHORT @ ") + f_px(nEntry) + " · çıkış " + (nPos == 1 ? "< " : "> ") + f_px(exitLvl)
-            momCol := nPos == 1 ? cLong : cShort
-        else if inNY and not na(up)
-            momTxt := "bekle · bant " + f_px(lo) + " – " + f_px(up)
-            momCol := color.white
-        else
-            momTxt := inNY ? "seans başladı, ilk karar 10:00 NY" : "seans dışı · NY 09:30'da açılır"
-            momCol := cMid
-    f_row(1, "Momentum", momTxt, momCol)
-    string lonTxt = "15 dk grafiğe geçin"
-    color lonCol = color.yellow
-    if tfOK
-        if not showLon
-            lonTxt := "kapalı"
-            lonCol := cMid
-        else if oState == 1
-            lonTxt := "emir: L > " + f_px(oHi) + " · S < " + f_px(oLo)
-            lonCol := color.white
-        else if oState == 2
-            lonTxt := (oDir == 1 ? "LONG @ " : "SHORT @ ") + f_px(oEntry) + " · stop " + f_px(oStop)
-            lonCol := oDir == 1 ? cLong : cShort
-        else if not na(oLastR) and inTrade
-            lonTxt := "bugün kapandı " + str.tostring(oLastR, "+0.00;-0.00") + "R"
-            lonCol := oLastR > 0 ? cLong : cShort
-        else
-            lonTxt := "bugün işlem yok · aralık 08:00–08:15 Londra"
-            lonCol := cMid
-    f_row(2, "Londra", lonTxt, lonCol)
-    // bağlam
-    f_row(3, "Isı", str.tostring(heat, "#") + "% · " + heatWord, heatCol)
-    f_row(4, "Kurutoga", f_ar(k1) + f_ar(k2) + f_ar(k3) + " · gün " + f_ar(kD) + " · " + kurWord, kurScore > 0 ? cLong : kurScore < 0 ? cShort : cMid)
-    whaleTxt = na(whaleBar) ? "—" : (whaleDir == 1 ? "satıcı tükenmesi" : "alıcı tükenmesi") + " · " + str.tostring(bar_index - whaleBar) + " mum önce"
-    f_row(5, "Balina", whaleTxt, whaleDir == 1 ? cLong : whaleDir == -1 ? cShort : cMid)
-    // geçmiş
-    momStat = nTrades > 0 ? str.tostring(nTrades) + " işlem · %" + str.tostring(100.0 * nWins / nTrades, "#") + " · net " + f_pct(nNet) : "—"
-    lonStat = oTrades > 0 ? str.tostring(oTrades) + " işlem · %" + str.tostring(100.0 * oWins / oTrades, "#") + " · net " + str.tostring(oNetR, "+0.0;-0.0") + "R" : "—"
-    f_row(6, "Geçmiş MOM", tfOK ? momStat : "—", nNet >= 0 ? cLong : cShort)
-    f_row(7, "Geçmiş LON", tfOK ? lonStat : "—", oNetR >= 0 ? cLong : cShort)
-    f_row(8, "Not", "sinyal: MOM/LON · bağlam bilgi amaçlı · maliyet " + str.tostring(COST * 100, "0.0##") + "%/yön", cMid)
+    f_row(0, "IMPERION Pro", tfOK ? "" : "15 dk grafiğe geçin", cShort)
+    table.cell_set_text_color(tb, 0, 0, cText)
+    string mT = "bekle"
+    color mC = cSub
+    if nPos != 0
+        mT := (nPos == 1 ? "LONG " : "SHORT ") + f_px(nEntry) + " · çık " + f_px(exitLvl)
+        mC := nPos == 1 ? cLong : cShort
+    else if not inNY
+        mT := "seans dışı (09:30 NY)"
+    string lT = "bugün yok"
+    color lC = cSub
+    if oState == 1
+        lT := "L > " + f_px(oHi) + " · S < " + f_px(oLo)
+        lC := cText
+    else if oState == 2
+        lT := (oDir == 1 ? "LONG " : "SHORT ") + f_px(oEntry) + " · stop " + f_px(oStop)
+        lC := cLon
+    else if not na(oLastR) and inTrade
+        lT := "kapandı " + str.tostring(oLastR, "+0.0;-0.0") + "R"
+        lC := oLastR > 0 ? cLong : cShort
+    f_row(1, "MOM", tfOK and showMom ? mT : "—", mC)
+    f_row(2, "LON", tfOK and showLon ? lT : "—", lC)
+    kTxt = kurScore == 3 ? "▲" : kurScore == -3 ? "▼" : "~"
+    wTxt = na(whaleBar) or bar_index - whaleBar > 96 ? "" : whaleDir == 1 ? " · satıcı tükendi" : " · alıcı tükendi"
+    f_row(3, "Bağlam", "ısı " + str.tostring(heat, "#") + " · Kur " + kTxt + wTxt, cText)
+    f_row(4, "Geçmiş", tfOK ? "MOM " + f_pct(nNet) + " · LON " + str.tostring(oNetR, "+0;-0") + "R" : "—", nNet + oNetR >= 0 ? cLong : cShort)
