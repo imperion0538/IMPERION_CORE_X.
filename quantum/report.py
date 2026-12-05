@@ -77,6 +77,10 @@ def setup_msg(s: Setup) -> str:
     else:
         lines.append("Analog evren sayısı yetersiz — EV ölçülemedi.")
     lines.append(f"Üst zaman: 1S {arrow(s.htf['1h'])} · 4S {arrow(s.htf['4h'])}")
+    if s.checks:
+        ok = lambda b: "✅" if b else "❌"  # noqa: E731
+        lines.append(f"Onaylar: {ok(s.checks.get('htf'))} 1S+4S · {ok(s.checks.get('vwap'))} VWAP tarafı · "
+                     f"{ok(s.checks.get('volz'))} Hacim Z ≥ 0,6")
     if s.reasons:
         lines += ["", "⛔ <b>KURAL ENGELİ — bu işlemi ALMA</b>"] + [f"• {html.escape(r)}" for r in s.reasons]
     if s.warnings:
@@ -106,7 +110,9 @@ def analysis_msg(a: Analysis, compact: bool = False) -> str:
         f"📊 <b>{a.market.label}</b> — <b>{px(m, a.price)}</b> ({pct(a.change_24h)} 24s)",
         f"Yön: 15m {arrow(a.dirs['15m'])} · 1S {arrow(a.dirs['1h'])} · 4S {arrow(a.dirs['4h'])}",
         bias(a.dirs),
-        f"Isı {f['heat']:.0f} · Z {f['z']:+.2f} · ER {f['er']:.2f} · CTO {f['cto']:+.0f} · Hacim {f['relvol']:.1f}x",
+        f"Isı {f['heat']:.0f} · Z {f['z']:+.2f} · ER {f['er']:.2f} · CTO {f['cto']:+.0f} · Hacim Z {f['vol_z']:+.1f}",
+        f"VWAP {px(m, f['vwap'])} — fiyat {'üstünde ↑' if a.price > f['vwap'] else 'altında ↓'}"
+        + (f" · Senaryo dağınıklığı (entropi) %{a.qstate.entropy * 100:.0f}" if a.qstate.vacuum < 0.9 else ""),
     ]
     if compact:
         top = [(s, p) for s, p in a.qstate.ranked() if p >= 0.05][:2]

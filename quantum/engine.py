@@ -33,7 +33,7 @@ class Engine:
     def __init__(self):
         self.client = HyperliquidClient()
         self.store = Store(settings.database_url)
-        self.tg = Telegram(settings.telegram_token, settings.telegram_chat_id)
+        self.tg = Telegram(settings.telegram_token, settings.telegram_chat_id, settings.dry_run)
         self.news = NewsCalendar()
         self.latest: dict[str, Analysis | Exception] = {}
         self.last_scan = 0.0
@@ -236,7 +236,7 @@ class Engine:
         return {
             "ok": self.scan_errors < 3 and (time.time() - self.last_scan < 1200 or time.time() - self.started < 600),
             "last_scan_age_s": round(time.time() - self.last_scan) if self.last_scan else None,
-            "scan_errors": self.scan_errors, "telegram": self.tg.enabled, "alerts_on": self.alerts_on,
+            "scan_errors": self.scan_errors, "telegram": self.tg.enabled, "dry_run": self.tg.dry_run, "alerts_on": self.alerts_on,
             "db": "postgres" if self.store.pg else "sqlite", "news_feed": self.news.ok,
             "markets": list(MARKETS),
         }

@@ -131,6 +131,17 @@ class QuantumState:
     vacuum: float
     evidence15: dict[str, Evidence] = field(default_factory=dict)
 
+    @property
+    def entropy(self) -> float:
+        """Senaryolar arası normalize Shannon entropisi: 0 (tek senaryo baskın) – 1 (tam dağınık).
+
+        "Kurulum yok" (vakum) hariç tutulur; senaryo kütlesi ihmal edilebilirse 1 döner."""
+        p = np.array(list(self.probs.values()))
+        if p.sum() < 0.05:
+            return 1.0
+        p = np.clip(p / p.sum(), 1e-12, 1.0)
+        return float(-(p * np.log(p)).sum() / np.log(len(p)))
+
     def ranked(self) -> list[tuple[str, float]]:
         return sorted(self.probs.items(), key=lambda x: -x[1])
 

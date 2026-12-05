@@ -31,11 +31,14 @@ Gerçek kuantum bilgisayar kullanılmaz. Kuantum hesaplamanın fikirleri klasik 
 - **Analog evrenler:** Bugüne en benzeyen 80 geçmiş anın gerçek ileri yolunda aynı plan (1 stop + 3 TP) simüle edilir. Sonuç beklenen R ve P(TP1) olarak verilir.
 
 ### Not kuralı (walk-forward bulgusuna göre)
-Son 15 günlük testte, 4 piyasada, yalnız **1S ve 4S'nin ikisi de işlem yönündeyken** gelen tetikler pozitif beklentiliydi. Bu yüzden:
+45 günlük testte (4 piyasa, 399 tetik) yalnız üst zaman uyumu yetmedi (PF 0,66). Hacim Z ve VWAP filtreleri eklenince
+sonuç iki yarı dönemde de pozitif oldu (n=44, ort +0,13R, PF 1,25). Örneklem küçük; canlı sonuçlar `/istatistik` ile izlenir.
 
-- **A:** 15m tetiği var, 1S ve 4S aynı yönde, analog EV belirgin negatif değil.
-- **A+:** A'nın şartlarına ek olarak durum olasılığı ≥ %40, EV ≥ +0,20R, P(TP1) ≥ %42 ve Londra/NY seansı.
-- **B:** Diğer her şey. Bildirilmez, öğrenme için kaydedilir.
+- **A:** 15m tetiği + 1S ve 4S işlem yönünde + fiyat 15m VWAP'ın (48 mum) doğru tarafında + hacim Z-skoru ≥ 0,6
+- **A+:** A + durum olasılığı ≥ %40 + analog EV ≥ +0,20R + P(TP1) ≥ %42 + Londra/NY seansı
+- **B:** diğerleri — bildirilmez, öğrenme için kaydedilir
+
+Raporlarda Shannon entropisi "belirsizlik %" olarak gösterilir (bilgi amaçlı).
 
 Kontrol: `python -m quantum.backtest 1500`
 
@@ -56,6 +59,7 @@ Planlı raporlar varsayılan olarak UTC 06:30 (plan), 12:00 (NY öncesi) ve 20:3
 | `MIN_ALERT_GRADE` | `A` (A+ ve A gönderilir) veya `A+` |
 | `SCAN_SECONDS` | Tarama periyodu (varsayılan 300) |
 | `NEWS_FILTER` | `1` / `0`: yüksek etkili ABD haberi ±30 dk filtresi |
+| `DRY_RUN` | `1`: Telegram'a gönderme, mesajları yalnız log'a yaz (kurulum testi) |
 
 ## Geliştirme
 ```bash

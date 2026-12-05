@@ -46,6 +46,7 @@ def _an_dict(a: Analysis) -> dict:
         "market": a.market.key, "price": a.price, "change_24h": a.change_24h, "dirs": a.dirs,
         "f15": a.f15, "f1h": a.f1h, "f4h": a.f4h,
         "superposition": {s: round(p, 4) for s, p in a.qstate.ranked()}, "uncertainty": a.qstate.vacuum,
+        "entropy": a.qstate.entropy,
         "levels_above": [(lv.price, lv.kind) for lv in a.levels_above],
         "levels_below": [(lv.price, lv.kind) for lv in a.levels_below],
         "break_up": a.break_up, "break_down": a.break_down,
@@ -118,7 +119,8 @@ def panel():
         cards.append(f"""<div class='card'><h2>{html.escape(a.market.label)}</h2>
 <div class='px'>{report.px(k, a.price)} <small>{report.pct(a.change_24h)}</small></div>
 <p class='muted'>15m {report.arrow(a.dirs['15m'])} · 1S {report.arrow(a.dirs['1h'])} · 4S {report.arrow(a.dirs['4h'])}</p>
-<p class='muted'>Isı {f['heat']:.0f} · Z {f['z']:+.2f} · ER {f['er']:.2f} · CTO {f['cto']:+.0f}</p>
+<p class='muted'>Isı {f['heat']:.0f} · Z {f['z']:+.2f} · ER {f['er']:.2f} · CTO {f['cto']:+.0f} · Hacim Z {f['vol_z']:+.1f}</p>
+<p class='muted'>VWAP {report.px(k, f['vwap'])} · senaryo entropisi %{a.qstate.entropy * 100:.0f}</p>
 {sup}<p class='muted'>Tetik ↑ {report.px(k, a.break_up)} · ↓ {report.px(k, a.break_down)}</p>
 <ul>{st or "<li class='muted'>Aktif A+/A kurulum yok</li>"}</ul></div>""")
     acc = "<br>".join(html.escape(x) for x in report.compass(e.acc))

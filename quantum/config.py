@@ -55,6 +55,8 @@ class Settings:
     alerts_enabled: bool = field(default_factory=lambda: _env("ALERTS_ENABLED", "1") != "0")
     min_alert_grade: str = field(default_factory=lambda: _env("MIN_ALERT_GRADE", "A"))
     news_filter: bool = field(default_factory=lambda: _env("NEWS_FILTER", "1") != "0")
+    # DRY_RUN=1: Telegram'a hiçbir şey gönderilmez, mesajlar yalnız log'a yazılır (kurulum testi için).
+    dry_run: bool = field(default_factory=lambda: _env("DRY_RUN", "0").lower() in ("1", "true", "yes"))
 
 
 # --- E8 kuralları (onaylanan kural seti) ---

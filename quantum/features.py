@@ -110,6 +110,28 @@ def composite_trend(c: np.ndarray, lengths=(5, 8, 13, 21, 34, 55, 89)) -> np.nda
     return score / pairs * 100.0
 
 
+def rolling_vwap(cd: Candles, n: int = 48) -> np.ndarray:
+    """Kayan VWAP (15m'de 48 mum = 12 saat). Hacim yoksa tipik fiyat."""
+    tp = (cd.h + cd.l + cd.c) / 3.0
+    v = np.where(cd.v > 0, cd.v, 0.0)
+    pv = np.cumsum(np.insert(tp * v, 0, 0.0))
+    vs = np.cumsum(np.insert(v, 0, 0.0))
+    idx = np.arange(1, len(tp) + 1)
+    lo = np.maximum(idx - n, 0)
+    num, den = pv[idx] - pv[lo], vs[idx] - vs[lo]
+    return np.where(den > 0, num / np.where(den > 0, den, 1), tp)
+
+
+def volume_z(v: np.ndarray, n: int = 30, min_n: int = 10) -> np.ndarray:
+    """Hacim Z-skoru: (hacim − ort) / std, kayan n mum (örnek std)."""
+    out = np.zeros_like(v)
+    for i in range(min_n - 1, len(v)):
+        w = v[max(0, i - n + 1):i + 1]
+        sd = w.std(ddof=1)
+        out[i] = (v[i] - w.mean()) / sd if sd > 0 else 0.0
+    return out
+
+
 def swings(h: np.ndarray, l: np.ndarray, left: int = 4, right: int = 4) -> tuple[list[int], list[int]]:
     """Onaylı swing tepe/dip indeksleri."""
     highs, lows = [], []
@@ -134,6 +156,8 @@ class FeatureSet:
     cto: np.ndarray
     phi: np.ndarray
     relvol: np.ndarray
+    vwap: np.ndarray
+    vol_z: np.ndarray
     ema_dir: np.ndarray
 
     @property
@@ -143,6 +167,7 @@ class FeatureSet:
             "close": float(self.cd.c[i]), "atr": float(self.atr[i]), "heat": float(self.heat[i]),
             "z": float(self.z[i]), "er": float(self.er[i]), "cto": float(self.cto[i]),
             "phi": float(self.phi[i]), "relvol": float(self.relvol[i]),
+            "vwap": float(self.vwap[i]), "vol_z": float(self.vol_z[i]),
             "reg_line": float(self.reg_line[i]), "reg_slope_atr": float(self.reg_slope[i] / self.atr[i] * 10)
             if self.atr[i] > 0 else 0.0,
             "ema_dir": float(self.ema_dir[i]),
@@ -165,4 +190,5 @@ def build(cd: Candles) -> FeatureSet:
     ema_dir = np.sign(cd.c - e34) * 0.5 + np.sign(np.diff(e34, prepend=e34[0])) * 0.5
     return FeatureSet(cd=cd, atr=a, heat=heat(cd), reg_line=line, reg_slope=np.nan_to_num(slope), z=z,
                       er=efficiency(cd.c), cto=cto, phi=ema(cto, 20), relvol=np.nan_to_num(relvol, nan=1.0),
+                      vwap=rolling_vwap(cd), vol_z=volume_z(cd.v),
                       ema_dir=ema_dir)

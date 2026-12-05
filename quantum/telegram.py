@@ -26,10 +26,11 @@ def chunks(text: str, limit: int = MAX_LEN) -> list[str]:
 
 
 class Telegram:
-    def __init__(self, token: str, chat_id: str):
+    def __init__(self, token: str, chat_id: str, dry_run: bool = False):
         self.token = token
         self.chat_id = str(chat_id)
-        self.enabled = bool(token and chat_id)
+        self.dry_run = dry_run
+        self.enabled = bool(token and chat_id) and not dry_run
         self._client = httpx.AsyncClient(timeout=40)
         self._offset = 0
 
@@ -39,7 +40,7 @@ class Telegram:
 
     async def send(self, text: str, chat_id: str | None = None) -> bool:
         if not self.enabled:
-            log.info("telegram kapalı — mesaj:\n%s", text[:500])
+            log.info("[%s] telegram mesajı:\n%s", "DRY_RUN" if self.dry_run else "telegram kapalı", text[:1500])
             return False
         ok = True
         for part in chunks(text):

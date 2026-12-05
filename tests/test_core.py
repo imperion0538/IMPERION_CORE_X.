@@ -198,3 +198,45 @@ def test_account_commands(tmp_path, monkeypatch):
     msg = asyncio.run(e.handle("kurallar", []))
     assert "TP1" in msg
     asyncio.run(e.client.close())
+
+
+def test_vwap_and_volume_z():
+    from quantum.features import rolling_vwap, volume_z
+    cd = synth(200)
+    vw = rolling_vwap(cd)
+    tp = (cd.h + cd.l + cd.c) / 3
+    i = 120
+    exp = (tp[i - 47:i + 1] * cd.v[i - 47:i + 1]).sum() / cd.v[i - 47:i + 1].sum()
+    assert vw[i] == pytest.approx(exp)
+    v = np.ones(50)
+    v[-1] = 10
+    z = volume_z(v)
+    assert z[-1] > 3 and z[20] == 0
+
+
+def test_entropy_bounds():
+    ev = {s: qengine.Evidence(0.0, False) for s in qengine.STATES}
+    ev["TREND_L"] = qengine.Evidence(1.0, True)
+    sharp = qengine.superpose(ev, {"1h": 0.9, "4h": 0.9})
+    mixed_ev = {s: qengine.Evidence(0.5, False) for s in qengine.STATES}
+    mixed = qengine.superpose(mixed_ev, {"1h": 0.0, "4h": 0.0})
+    assert 0 <= sharp.entropy < mixed.entropy <= 1.0 + 1e-9
+
+
+def test_grade_requires_all_filters():
+    from quantum.strategy import _grade
+    sim = qengine.TradeSim(ev_r=0.3, p_tp1=0.5, p_stop=0.4, samples=80, dist=[])
+    assert _grade(0.5, sim, 2, True, True, True, None) == "A+"
+    assert _grade(0.5, sim, 2, True, True, False, None) == "A"
+    assert _grade(0.5, sim, 2, False, True, True, None) == "B"
+    assert _grade(0.5, sim, 2, True, False, True, None) == "B"
+    assert _grade(0.5, sim, 1, True, True, True, None) == "B"
+    assert _grade(0.5, sim, 2, True, True, True, "CPI") == "B"
+
+
+def test_dry_run_never_sends():
+    from quantum.telegram import Telegram
+    tg = Telegram("token", "123", dry_run=True)
+    assert not tg.enabled
+    assert asyncio.run(tg.send("test")) is False
+    asyncio.run(tg.close())

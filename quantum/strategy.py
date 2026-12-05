@@ -41,6 +41,7 @@ class Setup:
     htf: dict[str, float]
     created: float = field(default_factory=time.time)
     bar_time: int = 0
+    checks: dict = field(default_factory=dict)
 
     @property
     def side(self) -> str:
@@ -70,14 +71,19 @@ class Analysis:
     change_24h: float
 
 
-def _grade(prob: float, sim: qengine.TradeSim | None, align: int, session_ok: bool, news: str | None) -> str:
+VOLZ_MIN = 0.6
+
+
+def _grade(prob: float, sim: qengine.TradeSim | None, align: int, vwap_ok: bool, volz_ok: bool,
+           session_ok: bool, news: str | None) -> str:
     """A+ / A / B.
 
-    align = işlem yönüyle AYNI yönde olan üst zaman sayısı (1S, 4S; |yön| ≥ 0,15).
-    Walk-forward bulgusu (15 gün, 4 piyasa): yalnız align = 2 olan tetikler pozitif beklentili;
-    analog EV tek başına güvenilir değil, bu yüzden yalnız destekleyici ölçüt.
+    A  = 1S ve 4S işlem yönünde + fiyat 15m VWAP'ın doğru tarafında + hacim Z ≥ 0,6
+         (45 günlük walk-forward, 4 piyasa: n=44, ort +0,13R, PF 1,25, iki yarı dönemde de pozitif;
+          yalnız üst zaman uyumu PF 0,66 idi).
+    A+ = A + durum olasılığı ≥ %40 + analog EV ≥ +0,20R + P(TP1) ≥ %42 + Londra/NY seansı.
     """
-    if news or align < 2:
+    if news or align < 2 or not vwap_ok or not volz_ok:
         return "B"
     ev = sim.ev_r if sim else None
     p1 = sim.p_tp1 if sim else None
@@ -146,7 +152,10 @@ async def analyse(client: HyperliquidClient, mk: Market, acc: risk.AccountState,
         cost_r = 2 * COST_PER_SIDE * entry / dist
         sim = qengine.analog_universes(f15, d, dist / atr15, tuple(r_lv), cost_r=cost_r)
         align = sum(1 for tf in ("1h", "4h") if dirs[tf] * d >= 0.15)
-        grade = _grade(qs.probs[s], sim, align, sess in ("Londra", "New York"), blocking_news)
+        vwap_ok = (entry - float(f15.vwap[-1])) * d > 0
+        volz_ok = float(f15.vol_z[-1]) >= VOLZ_MIN
+        grade = _grade(qs.probs[s], sim, align, vwap_ok, volz_ok, sess in ("Londra", "New York"), blocking_news)
+        checks = {"htf": align == 2, "vwap": vwap_ok, "volz": volz_ok}
         sz = ctx.sz_decimals if ctx else 3
         lot, real_risk, lev = risk.lot_size(tier.risk_per_trade, entry, stop, sz, acc.equity)
         s1, s2, s3 = E8["tp_split"]
@@ -164,7 +173,7 @@ async def analyse(client: HyperliquidClient, mk: Market, acc: risk.AccountState,
             r_levels=r_lv, prob=qs.probs[s], ev_r=sim.ev_r if sim else None, p_tp1=sim.p_tp1 if sim else None,
             samples=sim.samples if sim else 0, lot=lot, lots=risk.split_lots(lot, sz), risk_usd=real_risk,
             leverage=lev, max_profit=max_profit, allowed=not reasons, reasons=reasons, warnings=g.warnings,
-            session=sess, htf={"1h": dirs["1h"], "4h": dirs["4h"]}, bar_time=int(m15.t[-1]),
+            session=sess, htf={"1h": dirs["1h"], "4h": dirs["4h"]}, bar_time=int(m15.t[-1]), checks=checks,
         ))
     setups.sort(key=lambda x: ({"A+": 0, "A": 1, "B": 2}[x.grade], -(x.ev_r or 0)))
     day_ago = m15.c[-97] if len(m15) > 97 else m15.c[0]

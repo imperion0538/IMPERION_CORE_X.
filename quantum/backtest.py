@@ -39,7 +39,7 @@ async def run_market(client: HyperliquidClient, key: str, bars: int) -> list[dic
     out, last = [], -99
     n = len(m15)
     for i in range(max(400, n - bars), n - HORIZON):
-        s = _sub(m15, i)
+        s = _sub(m15, max(0, i - 600), i)
         f = build(s)
         for st, e in qengine.evidence(f, liquidity.sweep(s)[0]).items():
             if not e.trigger or st == "YATAY" or i - last < 8:
@@ -58,8 +58,10 @@ async def run_market(client: HyperliquidClient, key: str, bars: int) -> list[dic
             sim = qengine.analog_universes(f, d, dist / a, rl, cost_r=cost)
             r, *_ = qengine.simulate_trade(m15.h[i:i + HORIZON], m15.l[i:i + HORIZON], m15.c[i:i + HORIZON],
                                            entry, dist, d, rl, cost_r=cost)
+            vwap_ok = (entry - float(f.vwap[-1])) * d > 0
+            volz_ok = float(f.vol_z[-1]) >= 0.6
             out.append({"market": key, "state": st, "dir": d, "align": align, "ev": sim.ev_r if sim else None,
-                        "r": float(r)})
+                        "a_rule": align == 2 and vwap_ok and volz_ok, "r": float(r)})
             last = i
     return out
 
@@ -81,7 +83,9 @@ async def main(argv: list[str]) -> None:
         allr += res
         print(f"{k:7s} tümü        {summary([x['r'] for x in res])}")
         print(f"{k:7s} HTF uyumlu  {summary([x['r'] for x in res if x['align'] == 2])}")
+        print(f"{k:7s} A kuralı    {summary([x['r'] for x in res if x['a_rule']])}")
     print(f"TOPLAM  HTF uyumlu  {summary([x['r'] for x in allr if x['align'] == 2])}")
+    print(f"TOPLAM  A kuralı    {summary([x['r'] for x in allr if x['a_rule']])}")
     await client.close()
 
 
