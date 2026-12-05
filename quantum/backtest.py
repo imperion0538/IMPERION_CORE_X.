@@ -13,7 +13,7 @@ import numpy as np
 
 from . import liquidity, qengine
 from .config import MARKETS
-from .data import Candles, HyperliquidClient
+from .data import Candles, MarketData
 from .features import build
 
 HORIZON = 48
@@ -33,12 +33,12 @@ def _htf_dir(cd: Candles, t_cut: int) -> float:
     return build(_sub(cd, j)).direction() if j > 150 else 0.0
 
 
-async def run_market(client: HyperliquidClient, key: str, bars: int) -> list[dict]:
+async def run_market(client: MarketData, key: str, bars: int) -> list[dict]:
     mk = MARKETS[key]
     now = int(time.time() * 1000)
-    m15 = (await client.candles(mk.coin, "15m", 5000)).closed(now, "15m")
-    h1 = (await client.candles(mk.coin, "1h", 1500)).closed(now, "1h")
-    h4 = (await client.candles(mk.coin, "4h", 500)).closed(now, "4h")
+    m15 = (await client.candles(mk, "15m", 5000)).closed(now, "15m")
+    h1 = (await client.candles(mk, "1h", 1500)).closed(now, "1h")
+    h4 = (await client.candles(mk, "4h", 500)).closed(now, "4h")
     out, last = [], -99
     n = len(m15)
     for i in range(max(400, n - bars), n - HORIZON):
@@ -79,7 +79,7 @@ def summary(rs: list[float]) -> str:
 async def main(argv: list[str]) -> None:
     bars = int(argv[0]) if argv and argv[0].isdigit() else 1500
     keys = [a.upper() for a in argv if not a.isdigit()] or list(MARKETS)
-    client = HyperliquidClient()
+    client = MarketData()
     allr: list[dict] = []
     for k in keys:
         res = await run_market(client, k, bars)

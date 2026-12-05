@@ -9,7 +9,7 @@ import time
 import numpy as np
 
 from .config import MARKETS
-from .data import HyperliquidClient
+from .data import MarketData
 from .qengine import STATES, simulate_trade
 from .storage import Store
 from .strategy import Setup
@@ -42,7 +42,7 @@ def recently_alerted(store: Store, market: str, direction: int, within_s: int = 
     return bool(rows) and time.time() - rows[0]["created"] < within_s
 
 
-async def resolve_open(store: Store, client: HyperliquidClient) -> list[dict]:
+async def resolve_open(store: Store, client: MarketData) -> list[dict]:
     """Bekleyen/açık kurulumları 5m mumlarla çöz. Kapananları döndür."""
     rows = store.query("SELECT * FROM setups WHERE status IN ('BEKLIYOR', 'ACIK')")
     if not rows:
@@ -55,9 +55,15 @@ async def resolve_open(store: Store, client: HyperliquidClient) -> list[dict]:
     for mk, items in by_market.items():
         if mk not in MARKETS:
             continue
+        stale = [r for r in items if now - int(r["bar_time"]) > 3 * 86_400_000]
+        for r in stale:  # servis uzun süre kapalı kaldıysa çözülemeyen kayıtlar
+            store.exec("UPDATE setups SET status = 'VERI_YOK', closed = ? WHERE id = ?", (time.time(), r["id"]))
+        items = [r for r in items if r not in stale]
+        if not items:
+            continue
         oldest = min(int(r["bar_time"]) for r in items)
         bars = int((now - oldest) / 300_000) + 5
-        cd = await client.candles(MARKETS[mk].coin, "5m", min(bars, 5000))
+        cd = await client.candles(mk, "5m", min(bars, 900))
         cd = cd.closed(now, "5m")
         for r in items:
             start = int(r["bar_time"]) + 900_000          # sinyal mumunun kapanışı

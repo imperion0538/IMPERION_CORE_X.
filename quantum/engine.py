@@ -3,14 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
-from dataclasses import asdict
 from datetime import datetime, timezone
 
-from . import learning, report, risk
+from . import learning, report
 from .config import ALIASES, MARKETS, settings
-from .data import HyperliquidClient, NewsCalendar
+from .data import MarketData, NewsCalendar
 from .storage import Store
 from .strategy import Analysis, analyse, analyse_all
 from .telegram import Telegram
@@ -19,19 +17,9 @@ log = logging.getLogger("quantum.engine")
 GRADE_RANK = {"A+": 0, "A": 1, "B": 2}
 
 
-def _num(s: str) -> float:
-    """'196262', '-1200', '+850', '196.262', '196.262,50', '$1,5' → float (TR biçimi desteklenir)."""
-    s = s.strip().replace("$", "").replace(" ", "")
-    if "," in s:
-        return float(s.replace(".", "").replace(",", "."))
-    if re.fullmatch(r"[+-]?\d{1,3}(\.\d{3})+", s):
-        return float(s.replace(".", ""))
-    return float(s)
-
-
 class Engine:
     def __init__(self):
-        self.client = HyperliquidClient()
+        self.data = MarketData()
         self.store = Store(settings.database_url)
         self.tg = Telegram(settings.telegram_token, settings.telegram_chat_id, settings.dry_run)
         self.news = NewsCalendar()
@@ -39,28 +27,16 @@ class Engine:
         self.last_scan = 0.0
         self.scan_errors = 0
         self.started = time.time()
-        acc = self.store.get("account")
-        if acc:
-            self.acc = risk.AccountState(**acc)
-        else:
-            self.acc = risk.AccountState(equity=settings.start_equity, day_start_balance=settings.start_equity)
         self.alerts_on = self.store.get("alerts_on", settings.alerts_enabled)
-
-    # ------------------------------------------------------------------ durum
-    def save_account(self) -> None:
-        self.acc.updated = report.tr_time() + " TR"
-        self.store.set("account", asdict(self.acc))
 
     def priors(self) -> dict[str, dict[str, float]]:
         return learning.priors(self.store)
 
     # ------------------------------------------------------------------ tarama
     async def scan(self) -> None:
-        if self.acc.roll():
-            self.save_account()
         if settings.news_filter:
-            await self.news.refresh(self.client._client)
-        self.latest = await analyse_all(self.client, self.acc, self.priors(), self.news)
+            await self.news.refresh(self.data.http)
+        self.latest = await analyse_all(self.data, self.priors(), self.news)
         self.last_scan = time.time()
         min_rank = GRADE_RANK.get(settings.min_alert_grade, 1)
         for key, a in self.latest.items():
@@ -72,13 +48,13 @@ class Engine:
                         and not learning.recently_alerted(self.store, s.market, s.direction))
                 if learning.record(self.store, s, alerted=send) and send:
                     await self.tg.send(report.setup_msg(s))
-        closed = await learning.resolve_open(self.store, self.client)
+        closed = await learning.resolve_open(self.store, self.data)
         for r in closed:
             if r.get("alerted"):
                 icon = "✅" if r["outcome_r"] > 0 else "❌" if r["outcome_r"] < 0 else "➖"
                 await self.tg.send(f"{icon} <b>Kurulum sonucu</b> · {r['market']} {r['state']} {r['grade']}: "
-                                   f"<b>{r['outcome_r']:+.2f}R</b>\n<i>Sistem simülasyonu — gerçek işlem sonucunu "
-                                   f"/islem ile gir.</i>")
+                                   f"<b>{r['outcome_r']:+.2f}R</b>\n<i>Plan simülasyonu (TP1 %50 · TP2 %40 · "
+                                   f"TP3 %10, stop taşıma ile).</i>")
 
     async def scan_loop(self) -> None:
         while True:
@@ -88,10 +64,8 @@ class Engine:
             except Exception:  # noqa: BLE001
                 self.scan_errors += 1
                 log.exception("tarama hatası")
-            # bir sonraki 5 dakikalık mum kapanışından 20 sn sonra
             period = max(60, settings.scan_seconds)
-            now = time.time()
-            await asyncio.sleep(period - (now % period) + 20)
+            await asyncio.sleep(period - (time.time() % period) + 20)
 
     # ------------------------------------------------------------------ raporlar
     def _due(self, now: datetime) -> list[str]:
@@ -112,11 +86,10 @@ class Engine:
 
     async def schedule_loop(self) -> None:
         await asyncio.sleep(30)
-        # açılışta geçmiş saatleri "gönderildi" say (yeniden başlatmada yağmur olmasın)
         now = datetime.now(timezone.utc)
         if not self.store.get(f"boot:{now:%Y-%m-%d}"):
             self.store.set(f"boot:{now:%Y-%m-%d}", 1)
-            self._due(now)
+            self._due(now)  # açılışta geçmiş saatleri gönderilmiş say
             await self.tg.send("⚛️ <b>IMPERION QUANTUM çevrimiçi</b>\nBTC · ETH · NASDAQ · GOLD izleniyor.\n/yardim")
         while True:
             try:
@@ -132,9 +105,9 @@ class Engine:
                 "\n\n" + report.priors_msg(self.priors())
         if not self.latest or time.time() - self.last_scan > 900:
             await self.scan()
-        title = {"plan": "☀️ <b>Günlük plan</b> (Londra öncesi)", "durum": "🗽 <b>NY öncesi durum</b>",
+        title = {"plan": "☀️ <b>Günün planı</b> (Londra öncesi)", "durum": "🗽 <b>New York öncesi durum</b>",
                  "kapanis": "🌙 <b>Gün sonu</b>"}[kind]
-        parts = [title, "", report.account_msg(self.acc)]
+        parts = [title, f"<i>{report.tr_time()} TR</i>"]
         up = self.news.upcoming(24)
         if up:
             parts += ["", "📰 <b>Yüksek etkili ABD haberleri (24s)</b>"] + \
@@ -144,55 +117,14 @@ class Engine:
                 parts += ["", report.analysis_msg(a, compact=True)]
         if kind == "kapanis":
             st = learning.stats(self.store, 1)
-            parts += ["", f"🧪 Bugün çözülen kurulum: {st['all'].get('n', 0)}"
-                      + (f" · ort {st['all']['avg_r']:+.2f}R" if st['all'].get('n') else ""),
-                      "", "📝 Günlüğü kapat: <code>/pnl &lt;bugünkü K/Z&gt;</code> ve <code>/equity &lt;öz sermaye&gt;</code>"]
+            parts += ["", f"🧪 Bugün sonuçlanan kurulum: {st['all'].get('n', 0)}"
+                      + (f" · ort {st['all']['avg_r']:+.2f}R" if st['all'].get('n') else "")]
         return "\n".join(parts)
 
     # ------------------------------------------------------------------ komutlar
     async def handle(self, cmd: str, args: list[str]) -> str | None:
-        a = self.acc
         if cmd in ("start", "yardim", "help"):
             return report.HELP_MSG
-        if cmd == "kurallar":
-            return report.RULES_MSG
-        if cmd in ("hesap", "risk"):
-            return report.account_msg(a)
-        if cmd == "equity" and args:
-            a.roll()
-            old = a.equity
-            a.equity = _num(args[0])
-            if a.day_pnl == 0 and a.trades_today == 0 and abs(a.day_start_balance - old) < 1e-6:
-                a.day_start_balance = a.equity      # gün içinde ilk giriş: gün başı = öz sermaye
-            else:
-                a.week_pnl += (a.equity - a.day_start_balance) - a.day_pnl
-                a.day_pnl = a.equity - a.day_start_balance
-            self.save_account()
-            return report.account_msg(a)
-        if cmd == "pnl" and args:
-            a.roll()
-            v = _num(args[0])
-            a.week_pnl += v - a.day_pnl
-            a.day_pnl = v
-            a.day_start_balance = a.equity - v      # öz sermaye sabit, gün başı geri hesaplanır
-            self.save_account()
-            return report.account_msg(a)
-        if cmd == "islem" and args:
-            a.roll()
-            v = _num(args[0])
-            a.day_pnl += v
-            a.week_pnl += v
-            a.equity += v
-            a.trades_today += 1
-            a.losses_in_row = a.losses_in_row + 1 if v < 0 else 0
-            self.save_account()
-            self.store.note("islem", f"{v:+.2f}")
-            return report.account_msg(a)
-        if cmd == "acik" and len(args) >= 2:
-            a.open_positions = int(args[0])
-            a.open_risk = _num(args[1])
-            self.save_account()
-            return report.account_msg(a)
         if cmd == "sessiz":
             self.alerts_on = False
             self.store.set("alerts_on", False)
@@ -220,7 +152,7 @@ class Engine:
                 key = ALIASES.get(args[0].upper())
                 if not key:
                     return "Piyasa: btc · eth · nasdaq · gold"
-                an = await analyse(self.client, MARKETS[key], self.acc, self.priors().get(key), self.news)
+                an = await analyse(self.data, MARKETS[key], self.priors().get(key), self.news)
                 self.latest[key] = an
                 return report.analysis_msg(an)
             await self.scan()
@@ -236,7 +168,7 @@ class Engine:
         return {
             "ok": self.scan_errors < 3 and (time.time() - self.last_scan < 1200 or time.time() - self.started < 600),
             "last_scan_age_s": round(time.time() - self.last_scan) if self.last_scan else None,
-            "scan_errors": self.scan_errors, "telegram": self.tg.enabled, "dry_run": self.tg.dry_run, "alerts_on": self.alerts_on,
-            "db": "postgres" if self.store.pg else "sqlite", "news_feed": self.news.ok,
-            "markets": list(MARKETS),
+            "scan_errors": self.scan_errors, "telegram": self.tg.enabled, "dry_run": self.tg.dry_run,
+            "alerts_on": self.alerts_on, "db": "postgres" if self.store.pg else "sqlite",
+            "news_feed": self.news.ok, "markets": {k: f"{m.source}:{m.symbol}" for k, m in MARKETS.items()},
         }

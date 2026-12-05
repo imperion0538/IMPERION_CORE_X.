@@ -28,7 +28,7 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(engine.run())
     yield
     task.cancel()
-    await engine.client.close()
+    await engine.data.close()
     await engine.tg.close()
 
 
@@ -114,7 +114,7 @@ def panel():
         st = "".join(
             f"<li class='{'long' if s.direction == 1 else 'short'}'>{s.grade} {s.side} "
             f"{STATE_NAME_TR[s.state].split()[0]} · giriş {report.px(k, s.entry)} · stop {report.px(k, s.stop)} · "
-            f"TP1 {report.px(k, s.tps[0])}{'' if s.allowed else ' ⛔'}</li>" for s in a.setups if s.grade != "B")
+            f"TP1 {report.px(k, s.tps[0])}</li>" for s in a.setups if s.grade != "B")
         f = a.f15
         cards.append(f"""<div class='card'><h2>{html.escape(a.market.label)}</h2>
 <div class='px'>{report.px(k, a.price)} <small>{report.pct(a.change_24h)}</small></div>
@@ -123,7 +123,8 @@ def panel():
 <p class='muted'>VWAP {report.px(k, f['vwap'])} · senaryo entropisi %{a.qstate.entropy * 100:.0f}</p>
 {sup}<p class='muted'>Tetik ↑ {report.px(k, a.break_up)} · ↓ {report.px(k, a.break_down)}</p>
 <ul>{st or "<li class='muted'>Aktif A+/A kurulum yok</li>"}</ul></div>""")
-    acc = "<br>".join(html.escape(x) for x in report.compass(e.acc))
+    news = "<br>".join(f"📰 {html.escape(report.tr_time(ts))} TR — {html.escape(t)}" for ts, t in e.news.upcoming(24)[:5])
+    acc = news or "Önümüzdeki 24 saatte yüksek etkili ABD haberi yok."
     age = int(time.time() - e.last_scan) if e.last_scan else -1
     return f"""<!doctype html><html lang='tr'><head><meta charset='utf-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='60'>
@@ -140,4 +141,4 @@ ul{{padding-left:18px;margin:8px 0 0}}.long{{color:var(--long)}}.short{{color:va
 .acc{{background:var(--card);border-radius:12px;padding:12px 14px;margin:12px 0}}</style></head><body>
 <h1>⚛️ IMPERION QUANTUM</h1><div class='muted'>Son tarama {age} sn önce · sayfa 60 sn'de yenilenir</div>
 <div class='acc'>{acc}</div><div class='grid'>{''.join(cards)}</div>
-<p class='muted'>Sistem emir göndermez. Analiz ve kurulumlar yatırım tavsiyesi değildir.</p></body></html>"""
+<p class='muted'>Kaynak: Coinbase (BTC, ETH) · Yahoo Finance CME vadeli (NQ, GC). Karar destek bilgisidir, yatırım tavsiyesi değildir.</p></body></html>"""
