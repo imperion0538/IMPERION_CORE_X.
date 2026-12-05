@@ -7,23 +7,30 @@ istendiğinde analiz yapar ve her kurulumun gerçek sonucunu takip ederek strate
 > **Sistem işlem açmaz, kapatmaz, hiçbir aracı kuruma / hesaba bağlanmaz.** Yön, giriş, stop ve hedef verir;
 > işlem kararı kullanıcınındır. Analizler yatırım tavsiyesi değildir.
 
-## Veri kaynakları (genel piyasa, ücretsiz, anahtarsız)
+## Veri kaynakları (çok borsalı uzlaşı, anahtarsız public API)
 
-| Piyasa | Kaynak | Sembol |
+| Piyasa | Gerçek zamanlı kaynaklar | Yedek |
 |---|---|---|
-| Bitcoin | Coinbase Exchange public API | `BTC-USD` |
-| Ethereum | Coinbase Exchange public API | `ETH-USD` |
-| Nasdaq 100 | Yahoo Finance (vadeli) | `NQ=F` |
-| Altın | Yahoo Finance (vadeli) | `GC=F` |
+| BTC, ETH | Coinbase spot + vadeli (CDE), Binance spot + vadeli, OKX spot + vadeli, Bybit spot + vadeli, Hyperliquid vadeli + spot, Gemini spot + vadeli | — |
+| Nasdaq 100 | OKX `US100-USDT-SWAP` | Yahoo `NQ=F` (~10 dk gecikmeli) |
+| Altın | OKX `XAU-USDT-SWAP`, Coinbase altın vadeli (`GOL`) | Yahoo `GC=F` (~10 dk gecikmeli) |
 
-4 saatlik mumlar 1 saatlikten üretilir. Vadeli piyasalar kapalıyken (hafta sonu, seans arası) kurulum üretilmez,
-analiz "piyasa kapalı" notuyla gösterilir.
+Birleştirme kuralı (`quantum/data.py` → `combine`):
+- Fiyat seviyesi listedeki ilk kaynağa göre baz farkı düzeltilir (USDT/USD, vadeli primi).
+- Her mumun OHLC'si kaynakların **medyanı**dır. O mumda hacmi 0 olan (bayat) veya medyandan %0,6'dan fazla sapan kaynak atılır.
+- 3'ten az kaynak olan mumda fiyat referans kaynaktan alınır; diğerleri yedektir.
+- Hacim: her kaynağın kendi tipik hacmine göre normalize edilmiş göreli hacimlerin ortalaması.
+- Nasdaq ve Altın'da yalnız CME Globex saatlerindeki mumlar kullanılır (Paz 18:00 – Cum 17:00 New York, günlük 17–18 arası).
+- Erişilemeyen kaynak (ör. ülke engeli: Binance vadeli HTTP 451, Bybit HTTP 403) otomatik atlanır; `/kaynak` ve `/health` gösterir.
+
+TradingView notu: CME verisi TradingView'de borsa aboneliği yoksa 10 dk gecikmelidir ve bulut sunucusundan resmi bir API ile çekilemez;
+bu yüzden anlık kaynak olarak OKX'in 7/24 işlem gören US100 ve XAU kontratları kullanılır.
 
 ## Katmanlar
 
 | # | Katman | Dosya | Görev |
 |---|--------|-------|-------|
-| 1 | Veri | `quantum/data.py` | Coinbase + Yahoo mumları, ForexFactory haber takvimi |
+| 1 | Veri | `quantum/venues.py`, `quantum/data.py` | 6 borsa bağlayıcısı, uzlaşı mumu, CME saat filtresi, haber takvimi |
 | 2 | Özellik | `quantum/features.py` | Isı, regresyon Z, ATR, verimlilik, kompozit trend, VWAP, hacim Z |
 | 3 | Likidite | `quantum/liquidity.py` | PDH/PDL, Asya aralığı, 1S/4S swing, EQH/EQL, süpürmeler, TP hedefleri |
 | 4 | Kuantum motoru | `quantum/qengine.py` | Süperpozisyon → girişim → Born ölçümü; analog evren simülasyonu; entropi |
@@ -53,7 +60,7 @@ Gerçek kuantum bilgisayar kullanılmaz; kuantum hesaplamanın fikirleri klasik 
 Geçmiş test: `python -m quantum.backtest 4300` (≈45 gün 15m).
 
 ## Telegram komutları
-`/analiz [btc|eth|nasdaq|gold]` · `/kurulum` · `/plan` · `/istatistik` · `/agirlik` · `/sessiz` · `/aktif` · `/yardim`
+`/analiz [btc|eth|nasdaq|gold]` · `/kurulum` · `/plan` · `/kaynak` · `/istatistik` · `/agirlik` · `/sessiz` · `/aktif` · `/yardim`
 
 Planlı raporlar UTC 06:30 (gün planı), 12:00 (NY öncesi) ve 20:30'da (gün sonu) gelir; TR saatiyle 09:30, 15:00, 23:30.
 Her pazar haftalık strateji laboratuvarı raporu gelir.

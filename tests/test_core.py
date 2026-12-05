@@ -125,7 +125,7 @@ def test_rows_and_resample():
 def test_no_account_or_broker_coupling():
     import pathlib
     src = "\n".join(p.read_text() for p in pathlib.Path("quantum").glob("*.py"))
-    for word in ("E8", "e8_", "equity", "hyperliquid", "xyz:"):
+    for word in ("E8", "e8_", "equity", "xyz:"):
         assert word.lower() not in src.lower(), word
 
 
@@ -207,3 +207,54 @@ def test_backtest_sub_slices():
     from quantum.backtest import _sub
     cd = synth(50)
     assert len(_sub(cd, 10)) == 10 and len(_sub(cd, 5, 15)) == 10 and _sub(cd, 5, 15).t[0] == cd.t[5]
+
+
+def _cd(t, c, v=None):
+    c = np.asarray(c, dtype=float)
+    return Candles(np.asarray(t, dtype=np.int64), c, c + 1, c - 1, c, np.ones(len(c)) if v is None else np.asarray(v, float))
+
+
+def test_combine_median_basis_and_outliers():
+    from quantum.data import combine
+    t = np.arange(40) * 900_000
+    base = 100 + np.arange(40, dtype=float)
+    a = _cd(t, base)
+    b = _cd(t, base * 1.001)          # USDT baz farkı → ölçeklenir
+    c = _cd(t, base.copy())
+    c.c[-1] = c.o[-1] = base[-1] * 1.05  # sapan son mum → atılır
+    d = _cd(t, base * 0.99, v=np.r_[np.ones(39), 0])  # son mumda hacim 0 → bayat, atılır
+    out, info = combine([("a", a), ("b", b), ("c", c), ("d", d)])
+    assert len(out) == 40 and out.c[-1] == pytest.approx(base[-1], rel=1e-6)
+    assert not info["c"]["used"][-1] and not info["d"]["used"][-1] and info["b"]["used"][-1]
+    assert info["b"]["scale"] == pytest.approx(1 / 1.001)
+    assert (out.h >= out.c).all() and (out.l <= out.c).all()
+
+
+def test_combine_partial_history_and_volume_norm():
+    from quantum.data import combine
+    t = np.arange(30) * 900_000
+    a = _cd(t, np.full(30, 50.0), v=np.full(30, 1000.0))
+    b = _cd(t[20:], np.full(10, 50.0), v=np.full(10, 3.0))
+    out, _ = combine([("a", a), ("b", b)])
+    assert len(out) == 30 and np.allclose(out.v, 1.0)  # farklı birimli hacimler aynı ölçeğe gelir
+
+
+def test_cme_hours():
+    from datetime import datetime, timezone
+    from quantum.data import cme_open
+    ms = lambda *a: int(datetime(*a, tzinfo=timezone.utc).timestamp() * 1000)  # noqa: E731
+    assert not cme_open(ms(2026, 12, 5, 12))      # cumartesi
+    assert not cme_open(ms(2026, 12, 6, 22))      # pazar 17:00 NY — henüz kapalı
+    assert cme_open(ms(2026, 12, 6, 23, 15))      # pazar 18:15 NY
+    assert not cme_open(ms(2026, 12, 8, 22, 30))  # salı 17:30 NY günlük ara
+    assert cme_open(ms(2026, 12, 8, 15))
+    assert not cme_open(ms(2026, 12, 4, 22, 15))  # cuma 17:15 NY kapanış sonrası
+
+
+def test_markets_have_unique_feeds():
+    from quantum.config import MARKETS
+    from quantum.venues import FETCHERS
+    for mk in MARKETS.values():
+        names = [f.name for f in mk.feeds]
+        assert len(names) == len(set(names)) and not mk.feeds[0].backup
+        assert all((f.venue, f.kind) in FETCHERS for f in mk.feeds)

@@ -141,4 +141,4 @@ ul{{padding-left:18px;margin:8px 0 0}}.long{{color:var(--long)}}.short{{color:va
 .acc{{background:var(--card);border-radius:12px;padding:12px 14px;margin:12px 0}}</style></head><body>
 <h1>⚛️ IMPERION QUANTUM</h1><div class='muted'>Son tarama {age} sn önce · sayfa 60 sn'de yenilenir</div>
 <div class='acc'>{acc}</div><div class='grid'>{''.join(cards)}</div>
-<p class='muted'>Kaynak: Coinbase (BTC, ETH) · Yahoo Finance CME vadeli (NQ, GC). Karar destek bilgisidir, yatırım tavsiyesi değildir.</p></body></html>"""
+<p class='muted'>Kaynak: çok borsalı uzlaşı — Coinbase, Binance, OKX, Bybit, Hyperliquid, Gemini (spot + vadeli); Nasdaq/Altın: OKX US100 / XAU, Coinbase altın vadeli (yedek: Yahoo). Karar destek bilgisidir, yatırım tavsiyesi değildir.</p></body></html>"""

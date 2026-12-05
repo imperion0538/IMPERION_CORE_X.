@@ -137,6 +137,10 @@ class Engine:
             return report.stats_msg(learning.stats(self.store))
         if cmd == "agirlik":
             return report.priors_msg(self.priors())
+        if cmd == "kaynak":
+            if not self.data.status or time.time() - self.last_scan > 600:
+                await self.scan()
+            return report.sources_msg(self.data.status)
         if cmd == "plan":
             return await self.build_report("plan")
         if cmd == "kurulum":
@@ -170,5 +174,8 @@ class Engine:
             "last_scan_age_s": round(time.time() - self.last_scan) if self.last_scan else None,
             "scan_errors": self.scan_errors, "telegram": self.tg.enabled, "dry_run": self.tg.dry_run,
             "alerts_on": self.alerts_on, "db": "postgres" if self.store.pg else "sqlite",
-            "news_feed": self.news.ok, "markets": {k: f"{m.source}:{m.symbol}" for k, m in MARKETS.items()},
+            "news_feed": self.news.ok,
+            "sources": {k: {"in_last_bar": [s.name for s in sts if s.in_last_bar],
+                            "unreachable": {s.name: s.error for s in sts if s.error}}
+                        for k, sts in self.data.status.items()},
         }

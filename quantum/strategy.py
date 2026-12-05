@@ -63,6 +63,7 @@ class Analysis:
     bar_time: int
     change_24h: float
     live: bool
+    sources: list = field(default_factory=list)
 
 
 def _grade(prob: float, sim: qengine.TradeSim | None, align: int, vwap_ok: bool, volz_ok: bool,
@@ -153,6 +154,7 @@ async def analyse(data: MarketData, mk: Market, prior: dict[str, float] | None =
         break_up=float(m15.h[-24:].max()), break_down=float(m15.l[-24:].min()),
         sweep=sw, setups=setups, bar_time=int(m15.t[-1]),
         change_24h=(price / day_ago - 1) * 100 if day_ago else 0.0, live=live,
+        sources=list(data.status.get(mk.key, [])),
     )
 
 

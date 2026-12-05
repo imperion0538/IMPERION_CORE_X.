@@ -9,19 +9,59 @@ def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
 
+VENUE_TR = {"coinbase": "Coinbase", "binance": "Binance", "okx": "OKX", "bybit": "Bybit",
+            "hyperliquid": "Hyperliquid", "gemini": "Gemini", "yahoo": "Yahoo"}
+
+
+@dataclass(frozen=True)
+class Feed:
+    venue: str           # coinbase | binance | okx | bybit | hyperliquid | gemini | yahoo
+    kind: str            # "spot" | "vadeli"
+    symbol: str
+    backup: bool = False  # yalnız gerçek zamanlı kaynakların hepsi düşerse kullanılır (gecikmeli)
+
+    @property
+    def name(self) -> str:
+        return f"{VENUE_TR[self.venue]} {self.kind} {self.symbol}"
+
+
 @dataclass(frozen=True)
 class Market:
-    key: str      # kısa ad
-    label: str    # rapor başlığı
-    source: str   # "coinbase" | "yahoo"
-    symbol: str   # kaynaktaki sembol
+    key: str                # kısa ad
+    label: str              # rapor başlığı
+    feeds: tuple[Feed, ...]  # ilk kaynak fiyat seviyesinin referansıdır
+    hours: str = "7/24"     # "7/24" | "cme" (CME Globex saatleri dışındaki mumlar atılır)
+
+
+def _crypto(base: str, cde: str, hl_spot: str) -> tuple[Feed, ...]:
+    return (
+        Feed("coinbase", "spot", f"{base}-USD"),
+        Feed("coinbase", "vadeli", cde),
+        Feed("binance", "spot", f"{base}USDT"),
+        Feed("binance", "vadeli", f"{base}USDT"),
+        Feed("okx", "spot", f"{base}-USDT"),
+        Feed("okx", "vadeli", f"{base}-USDT-SWAP"),
+        Feed("bybit", "spot", f"{base}USDT"),
+        Feed("bybit", "vadeli", f"{base}USDT"),
+        Feed("hyperliquid", "vadeli", base),
+        Feed("hyperliquid", "spot", hl_spot),
+        Feed("gemini", "spot", f"{base.lower()}usd"),
+        Feed("gemini", "vadeli", f"{base.lower()}gusdperp"),
+    )
 
 
 MARKETS: dict[str, Market] = {
-    "BTC": Market("BTC", "Bitcoin (BTC/USD)", "coinbase", "BTC-USD"),
-    "ETH": Market("ETH", "Ethereum (ETH/USD)", "coinbase", "ETH-USD"),
-    "NASDAQ": Market("NASDAQ", "Nasdaq 100 vadeli (NQ)", "yahoo", "NQ=F"),
-    "GOLD": Market("GOLD", "Altın vadeli (GC)", "yahoo", "GC=F"),
+    "BTC": Market("BTC", "Bitcoin (BTC/USD)", _crypto("BTC", "BIP", "UBTC")),
+    "ETH": Market("ETH", "Ethereum (ETH/USD)", _crypto("ETH", "ETP", "UETH")),
+    "NASDAQ": Market("NASDAQ", "Nasdaq 100 (US100)", (
+        Feed("okx", "vadeli", "US100-USDT-SWAP"),
+        Feed("yahoo", "vadeli", "NQ=F", backup=True),
+    ), hours="cme"),
+    "GOLD": Market("GOLD", "Altın (XAU/USD)", (
+        Feed("okx", "vadeli", "XAU-USDT-SWAP"),
+        Feed("coinbase", "vadeli", "GOL"),
+        Feed("yahoo", "vadeli", "GC=F", backup=True),
+    ), hours="cme"),
 }
 
 ALIASES = {

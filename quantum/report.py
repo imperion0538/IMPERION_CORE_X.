@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from .qengine import STATE_NAME_TR
 from .strategy import Analysis, Setup
 
-DEC = {"BTC": 0, "ETH": 2, "NASDAQ": 2, "GOLD": 1}
+DEC = {"BTC": 0, "ETH": 2, "NASDAQ": 2, "GOLD": 2}
 TR = timezone(timedelta(hours=3))
 
 
@@ -93,10 +93,40 @@ def bias(dirs: dict[str, float]) -> str:
     return "Ana eğilim: karışık — seçici ol, aralık işlemi"
 
 
+def source_line(sources: list) -> str:
+    used = [s for s in sources if s.in_last_bar]
+    if not used:
+        return "🔗 Veri: kaynak yok"
+    names = sorted({s.name.split()[0] for s in used})
+    backup = " · ⚠️ yedek kaynak (gecikmeli)" if any(s.backup for s in used) else ""
+    return f"🔗 Veri: {len(used)} kaynak uzlaşısı ({', '.join(names)}){backup}"
+
+
+def sources_msg(statuses: dict[str, list]) -> str:
+    lines = ["🔗 <b>Veri kaynakları</b> — son kapanan 15 dk mum",
+             "<i>✅ uzlaşıya dahil · ⏸ bu mumda kullanılmadı (bayat, sapma veya yedek) · ⛔ erişilemiyor · 💤 yedek</i>"]
+    for key, sts in statuses.items():
+        lines += ["", f"<b>{key}</b>"]
+        for s in sts:
+            if s.ok:
+                icon = "✅" if s.in_last_bar else "⏸"
+                basis = f" · baz {s.basis_pct:+.2f}%".replace(".", ",") if abs(s.basis_pct) >= 0.005 else ""
+                lines.append(f"{icon} {html.escape(s.name)} — {px(key, s.last_c)}{basis}")
+            elif s.backup and not s.error:
+                lines.append(f"💤 {html.escape(s.name)} — yedek (gecikmeli, kullanılmıyor)")
+            else:
+                lines.append(f"⛔ {html.escape(s.name)} — {html.escape(s.error or 'hata')}")
+    lines += ["", "<i>Fiyat = kaynakların medyanı (seviye ilk kaynağa göre baz düzeltmeli). "
+                  "Nasdaq/Altın yalnız CME saatlerinde mum üretir.</i>"]
+    return "\n".join(lines)
+
+
 def analysis_msg(a: Analysis, compact: bool = False) -> str:
     m = a.market.key
     f = a.f15
     lines = [f"📊 <b>{a.market.label}</b> — <b>{px(m, a.price)}</b> ({pct(a.change_24h)} 24s)"]
+    if a.sources:
+        lines.append(source_line(a.sources))
     if not a.live:
         lines.append("⏸ Piyasa kapalı / son mum eski — kurulum üretilmez.")
     lines += [
@@ -182,6 +212,7 @@ HELP_MSG = """⚛️ <b>IMPERION QUANTUM</b> — BTC · ETH · NASDAQ · GOLD
 /plan — günün piyasa planı
 /istatistik — strateji laboratuvarı (gerçek sonuçlar)
 /agirlik — öğrenilmiş model ağırlıkları
+/kaynak — veri kaynaklarının anlık durumu
 /sessiz · /aktif — anlık kurulum bildirimlerini kapat / aç
 /yardim — bu mesaj
 

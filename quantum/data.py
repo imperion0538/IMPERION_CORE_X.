@@ -1,20 +1,27 @@
-"""Veri katmanı (anahtarsız, ücretsiz kaynaklar).
+"""Veri katmanı — çok borsalı uzlaşı (konsensüs) mumları.
 
-- BTC, ETH: Coinbase Exchange spot (BTC-USD, ETH-USD) — gerçek işlem hacmiyle.
-- Nasdaq 100, Altın: Yahoo Finance, CME vadeli kontratları (NQ=F, GC=F).
-4 saatlik mumlar 1 saatlikten UTC 4 saatlik bloklarla üretilir.
+Her piyasa için birden çok borsadan (spot + vadeli) mum çekilir, aynı zaman damgasında birleştirilir:
+- Fiyat seviyesi referans kaynağa (listedeki ilk kaynak) göre baz farkı düzeltilir.
+- OHLC = kaynakların medyanı; o mumda hacmi 0 olan (bayat) kaynak ve medyandan %0,6'dan fazla sapan
+  kaynak atılır. 3'ten az kaynak olan mumda fiyat referans kaynaktan alınır (diğerleri yedek).
+- Hacim = her kaynağın kendi tipik hacmine göre normalize edilmiş göreli hacimlerin ortalaması.
+Nasdaq ve Altın'da yalnız CME Globex saatlerindeki mumlar kullanılır (hafta sonu / günlük ara atılır).
+4 saatlik mumlar 1 saatlikten üretilir. Erişilemeyen kaynak (ülke engeli vb.) otomatik atlanır.
 """
 from __future__ import annotations
 
 import asyncio
+import warnings
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
 
-from .config import MARKETS, Market
+from .config import MARKETS, Feed, Market
+from .venues import FETCHERS
 
 INTERVAL_MS = {
     "5m": 300_000,
@@ -73,16 +80,108 @@ def resample(cd: Candles, interval: str) -> Candles:
     return _from_rows(out)
 
 
+ET = ZoneInfo("America/New_York")
+OUTLIER_TOL = 0.006
+
+
+def cme_open(ts_ms: int) -> bool:
+    """CME Globex (endeks + metal): Paz 18:00 – Cum 17:00 New York, her gün 17:00–18:00 ara."""
+    d = datetime.fromtimestamp(ts_ms / 1000, ET)
+    wd, h = d.weekday(), d.hour
+    if wd == 5:
+        return False
+    if wd == 6:
+        return h >= 18
+    if wd == 4:
+        return h < 17
+    return h != 17
+
+
+def _empty() -> Candles:
+    return _from_rows([])
+
+
+def combine(series: list[tuple[str, Candles]], tol: float = OUTLIER_TOL) -> tuple[Candles, dict[str, dict]]:
+    """Kaynakları tek uzlaşı serisinde birleştir. series[0] fiyat seviyesi referansıdır."""
+    series = [(n, cd) for n, cd in series if len(cd)]
+    if not series:
+        return _empty(), {}
+    T = np.unique(np.concatenate([cd.t for _, cd in series]))
+    k, n = len(series), len(T)
+    O, H, L, C = (np.full((k, n), np.nan) for _ in range(4))
+    V = np.zeros((k, n))
+    for j, (_, cd) in enumerate(series):
+        idx = np.searchsorted(T, cd.t)
+        ok = (cd.v > 0) & np.isfinite(cd.c) & (cd.c > 0)
+        O[j, idx[ok]], H[j, idx[ok]], L[j, idx[ok]], C[j, idx[ok]] = cd.o[ok], cd.h[ok], cd.l[ok], cd.c[ok]
+        V[j, idx[ok]] = cd.v[ok]
+    info: dict[str, dict] = {}
+    # baz farkı: referansla son 500 ortak mumdaki oranın medyanı
+    for j, (name, _) in enumerate(series):
+        scale = 1.0
+        if j:
+            both = np.where(np.isfinite(C[0]) & np.isfinite(C[j]))[0][-500:]
+            if len(both) >= 20:
+                scale = float(np.median(C[0, both] / C[j, both]))
+        for M in (O, H, L, C):
+            M[j] *= scale
+        info[name] = {"scale": scale}
+    present = np.isfinite(C)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        med = np.nanmedian(C, axis=0)
+        # en az 3 kaynak varsa çoğunluktan sapan atılır; 2 kaynakta karar verilemez, ortalama alınır
+        bad = present & (np.abs(C / med - 1) > tol) & (present.sum(axis=0) >= 3)
+    # 3'ten az kaynak varsa çoğunluk oluşmaz: referans kaynak varsa fiyat ondan alınır, diğerleri yedektir
+    few = (present.sum(axis=0) < 3) & present[0]
+    bad[1:, few] = True
+    for M in (O, H, L, C):
+        M[bad] = np.nan
+    V[bad] = 0
+    present = np.isfinite(C)
+    keep = present.any(axis=0)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        o, h, l, c = (np.nanmedian(M[:, keep], axis=0) for M in (O, H, L, C))
+        typ = np.array([np.median(V[j][V[j] > 0]) if (V[j] > 0).any() else 1.0 for j in range(k)])
+        rel = (V / typ[:, None])[:, keep]
+        v = rel.sum(axis=0) / np.maximum(present[:, keep].sum(axis=0), 1)
+    h = np.maximum.reduce([h, o, c])
+    l = np.minimum.reduce([l, o, c])
+    out = Candles(T[keep].astype(np.int64), o, h, l, c, v)
+    for j, (name, cd) in enumerate(series):
+        info[name].update(bars=int(len(cd)), last_t=int(cd.t[-1]), last_c=float(cd.c[-1]),
+                          dropped=int(bad[j].sum()), used=present[j, keep])
+    return out, info
+
+
+@dataclass
+class FeedStatus:
+    name: str
+    venue: str
+    kind: str
+    backup: bool
+    ok: bool = False
+    error: str | None = None
+    bars: int = 0
+    last_t: int | None = None
+    last_c: float | None = None
+    basis_pct: float = 0.0
+    in_last_bar: bool = False
+
+
 class MarketData:
-    COINBASE = "https://api.exchange.coinbase.com/products/{sym}/candles"
-    YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{sym}"
-    CB_GRAN = {"5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
-    YH_RANGE = {"5m": "5d", "15m": "60d", "1h": "180d", "1d": "2y"}
+    """Tüm piyasalar için uzlaşı mumu sağlayıcı. Kaynak başına artımlı önbellek tutar."""
+
+    TTL = 50.0
 
     def __init__(self, timeout: float = 20.0):
         self._client = httpx.AsyncClient(timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (imperion-quantum)"})
-        self._sem = asyncio.Semaphore(5)
+        self._sem: dict[str, asyncio.Semaphore] = {}
+        self._feed_cache: dict[tuple, tuple[float, int, Candles]] = {}
+        self._resolved: dict[tuple, tuple[float, str]] = {}
         self._cache: dict[tuple, tuple[float, Candles]] = {}
+        self.status: dict[str, list[FeedStatus]] = {}
 
     @property
     def http(self) -> httpx.AsyncClient:
@@ -91,71 +190,124 @@ class MarketData:
     async def close(self) -> None:
         await self._client.aclose()
 
-    async def _get(self, url: str, params: dict, retries: int = 3):
+    def _venue_sem(self, venue: str) -> asyncio.Semaphore:
+        if venue not in self._sem:
+            self._sem[venue] = asyncio.Semaphore(2 if venue == "okx" else 4)
+        return self._sem[venue]
+
+    async def _request(self, method: str, url: str, venue: str, retries: int, **kw):
         delay = 1.0
         for attempt in range(retries):
             try:
-                async with self._sem:
-                    r = await self._client.get(url, params=params)
+                async with self._venue_sem(venue):
+                    r = await self._client.request(method, url, **kw)
                 if r.status_code == 429:
                     raise httpx.HTTPStatusError("rate limited", request=r.request, response=r)
+                if r.status_code in (403, 451):  # ülke engeli: tekrar denemenin anlamı yok
+                    raise RuntimeError(f"erişim engelli (HTTP {r.status_code})")
                 r.raise_for_status()
                 return r.json()
             except (httpx.HTTPError, ValueError):
-                if attempt == retries - 1:
+                if attempt >= retries - 1:
                     raise
                 await asyncio.sleep(delay)
                 delay *= 2
 
+    async def get(self, url: str, params: dict, venue: str = "", retries: int = 3):
+        return await self._request("GET", url, venue, retries, params=params)
+
+    async def post(self, url: str, body: dict, venue: str = "", retries: int = 3):
+        return await self._request("POST", url, venue, retries, json=body)
+
+    async def resolve(self, ns: str, key: str, fn) -> str:
+        hit = self._resolved.get((ns, key))
+        if hit and time.time() - hit[0] < 6 * 3600:
+            return hit[1]
+        val = await fn(self, key)
+        self._resolved[(ns, key)] = (time.time(), val)
+        return val
+
+    async def feed_candles(self, feed: Feed, interval: str, bars: int) -> Candles:
+        """Tek kaynağın mumları; ilk çağrıda derin geçmiş, sonra yalnız son mumlar çekilir."""
+        step = INTERVAL_MS[interval]
+        key = (feed, interval)
+        now_ms = int(time.time() * 1000)
+        hit = self._feed_cache.get(key)
+        if hit and hit[1] >= bars and time.time() - hit[0] < self.TTL:
+            return hit[2]
+        fetch = FETCHERS[(feed.venue, feed.kind)]
+        if hit and hit[1] >= bars and len(hit[2]):
+            since = int(hit[2].t[-1]) - 3 * step
+            new = await fetch(self, feed, interval, since)
+            old = hit[2]
+            rows = list(zip(old.t.tolist(), old.o, old.h, old.l, old.c, old.v)) + new
+            cd = _from_rows(rows)
+            cd = cd.tail(int(bars * 1.2) + 10) if len(cd) > bars * 1.2 + 10 else cd
+            depth = hit[1]
+        else:
+            cd = _from_rows(await fetch(self, feed, interval, now_ms - (bars + 2) * step))
+            depth = bars
+        self._feed_cache[key] = (time.time(), depth, cd)
+        return cd
+
     async def candles(self, market: str | Market, interval: str, bars: int) -> Candles:
         mk = market if isinstance(market, Market) else MARKETS[market]
         base_iv = "1h" if interval == "4h" else interval
-        base_bars = bars * 4 if interval == "4h" else bars
+        base_bars = bars * 4 + 8 if interval == "4h" else bars
+        if mk.hours == "cme":  # kapalı saatler atılacağı için fazladan geçmiş
+            base_bars = int(base_bars * 1.45) + 20
         key = (mk.key, base_iv, base_bars)
         hit = self._cache.get(key)
-        if hit and time.time() - hit[0] < 60:  # 1 dk önbellek (aynı taramada tekrar istek yok)
+        if hit and time.time() - hit[0] < self.TTL:
             cd = hit[1]
         else:
-            if mk.source == "coinbase":
-                cd = await self._coinbase(mk.symbol, base_iv, base_bars)
-            else:
-                cd = await self._yahoo(mk.symbol, base_iv)
+            cd = await self._build(mk, base_iv, base_bars)
             self._cache[key] = (time.time(), cd)
         if interval == "4h":
             cd = resample(cd, "4h")
         return cd.tail(bars) if len(cd) > bars else cd
 
-    async def _coinbase(self, sym: str, interval: str, bars: int) -> Candles:
-        g = self.CB_GRAN[interval]
-        end = int(time.time())
-        windows = []
-        remaining = bars + 2
-        while remaining > 0:
-            n = min(300, remaining)
-            windows.append((end - n * g, end))
-            end -= n * g
-            remaining -= n
+    async def _build(self, mk: Market, interval: str, bars: int) -> Candles:
+        step = INTERVAL_MS[interval]
+        sts = {f: FeedStatus(f.name, f.venue, f.kind, f.backup) for f in mk.feeds}
 
-        async def one(s: int, e: int):
-            iso = lambda x: datetime.fromtimestamp(x, timezone.utc).isoformat()  # noqa: E731
-            return await self._get(self.COINBASE.format(sym=sym), {"granularity": g, "start": iso(s), "end": iso(e)})
+        async def load(feeds: list[Feed]) -> list[tuple[Feed, Candles]]:
+            res = await asyncio.gather(*(self.feed_candles(f, interval, bars) for f in feeds),
+                                       return_exceptions=True)
+            out = []
+            for f, r in zip(feeds, res):
+                if isinstance(r, Exception):
+                    sts[f].error = (str(r) or type(r).__name__)[:120]
+                elif not len(r):
+                    sts[f].error = "veri yok"
+                else:
+                    out.append((f, r))
+            return out
 
-        parts = await asyncio.gather(*(one(s, e) for s, e in windows))
-        rows = [(int(x[0]) * 1000, x[3], x[2], x[1], x[4], x[5]) for p in parts for x in (p or [])]
-        return _from_rows(rows)
-
-    async def _yahoo(self, sym: str, interval: str) -> Candles:
-        d = await self._get(self.YAHOO.format(sym=sym), {"interval": interval, "range": self.YH_RANGE[interval]})
-        res = d["chart"]["result"][0]
-        ts = res.get("timestamp") or []
-        q = res["indicators"]["quote"][0]
-        rows = []
-        for i, t in enumerate(ts):
-            o, h, lo, c = q["open"][i], q["high"][i], q["low"][i], q["close"][i]
-            if None in (o, h, lo, c):
+        got = await load([f for f in mk.feeds if not f.backup])
+        if not got:
+            got = await load([f for f in mk.feeds if f.backup])
+        if mk.hours == "cme":
+            got = [(f, _filter(cd, cme_open)) for f, cd in got]
+        cd, info = combine([(f.name, c) for f, c in got])
+        now_ms = int(time.time() * 1000)
+        last_closed = int(np.searchsorted(cd.t, now_ms - step, side="right")) - 1 if len(cd) else -1
+        for f, _ in got:
+            i = info.get(f.name)
+            if not i:
                 continue
-            rows.append((int(t) * 1000, o, h, lo, c, q["volume"][i] or 0.0))
-        return _from_rows(rows)
+            s = sts[f]
+            s.ok, s.bars, s.last_t, s.last_c = True, i["bars"], i["last_t"], i["last_c"]
+            s.basis_pct = (1 / i["scale"] - 1) * 100
+            s.in_last_bar = bool(last_closed >= 0 and i["used"][last_closed])
+        if interval == "15m" or mk.key not in self.status:
+            self.status[mk.key] = list(sts.values())
+        return cd
+
+
+def _filter(cd: Candles, pred) -> Candles:
+    m = np.array([pred(int(t)) for t in cd.t], dtype=bool)
+    return Candles(cd.t[m], cd.o[m], cd.h[m], cd.l[m], cd.c[m], cd.v[m])
 
 
 class NewsCalendar:
