@@ -20,8 +20,11 @@ HORIZON = 48
 COST = 0.0005
 
 
-def _sub(cd: Candles, i: int) -> Candles:
-    return Candles(cd.t[:i], cd.o[:i], cd.h[:i], cd.l[:i], cd.c[:i], cd.v[:i])
+def _sub(cd: Candles, a: int, b: int | None = None) -> Candles:
+    """cd[:a] (tek argüman) veya cd[a:b]."""
+    if b is None:
+        a, b = 0, a
+    return Candles(cd.t[a:b], cd.o[a:b], cd.h[a:b], cd.l[a:b], cd.c[a:b], cd.v[a:b])
 
 
 def _htf_dir(cd: Candles, t_cut: int) -> float:
@@ -39,7 +42,7 @@ async def run_market(client: HyperliquidClient, key: str, bars: int) -> list[dic
     out, last = [], -99
     n = len(m15)
     for i in range(max(400, n - bars), n - HORIZON):
-        s = _sub(m15, max(0, i - 600), i)
+        s = _sub(m15, max(0, i - 1200), i)
         f = build(s)
         for st, e in qengine.evidence(f, liquidity.sweep(s)[0]).items():
             if not e.trigger or st == "YATAY" or i - last < 8:

@@ -240,3 +240,9 @@ def test_dry_run_never_sends():
     assert not tg.enabled
     assert asyncio.run(tg.send("test")) is False
     asyncio.run(tg.close())
+
+
+def test_backtest_sub_slices():
+    from quantum.backtest import _sub
+    cd = synth(50)
+    assert len(_sub(cd, 10)) == 10 and len(_sub(cd, 5, 15)) == 10 and _sub(cd, 5, 15).t[0] == cd.t[5]
