@@ -1,0 +1,317 @@
+//@version=6
+// IMPERION QUANTUM — Gün içi sinyaller (Telegram sisteminin TradingView karşılığı)
+// 1) Gürültü alanı momentumu — Zarattini, Aziz, Barbon (2024): NY seansı 09:30–16:00 NY, yarım saatte bir karar
+// 2) Londra açılış kırılımı (deneme): 08:00–08:15 Londra aralığı, 08:15–11:15 ilk kırılım, stop karşı uç, 16:30 kapat
+// 3) Fonlama aşırılığı, ters yön (deneme): 24s ort. fonlamanın 30 günlük yüzdelik sırası ≥%95 → SHORT, ≤%5 → LONG
+//    09:30 NY mum kapanışında; stop 1,5 × saatlik ATR(14), hedef 2R, en fazla 24 saat
+// Önerilen grafik: BTC veya ETH, 15 dakika (araştırma 15 dk mumlarla yapıldı). Emir vermez, yalnız sinyal.
+indicator("IMPERION Quantum Gün İçi", shorttitle = "IMPERION GI", overlay = true, max_labels_count = 500, max_lines_count = 500)
+
+// ------------------------------------------------------------------ girdiler
+grpN = "1) Gürültü alanı momentumu (NY)"
+showNoise = input.bool(true, "Göster", group = grpN)
+LOOK = input.int(14, "Geçmiş seans (σ)", minval = 5, group = grpN)
+grpO = "2) Londra açılış kırılımı (deneme)"
+showOrb = input.bool(true, "Göster", group = grpO)
+grpF = "3) Fonlama aşırılığı (deneme)"
+showFund = input.bool(true, "Göster", group = grpF)
+frSym = input.symbol("", "Fonlama sembolü (boş = BINANCE:<coin>USDT.P_FR)", group = grpF)
+FQ = input.float(0.95, "Yüzdelik eşik", minval = 0.5, maxval = 0.999, step = 0.01, group = grpF)
+grpG = "Genel"
+COST = input.float(0.01, "Tek yön maliyet (%)", minval = 0, step = 0.005, group = grpG) / 100
+showTable = input.bool(true, "Sonuç tablosu", group = grpG)
+
+NYTZ = "America/New_York"
+LONTZ = "Europe/London"
+
+// ------------------------------------------------------------------ 1) gürültü alanı
+SLOTS = 13
+inNY = not na(time(timeframe.period, "0930-1600:1234567", NYTZ))
+newNY = inNY and not inNY[1]
+
+var array<float> hist = array.new_float((LOOK + 1) * SLOTS, na)
+var int sessN = -1
+var float sOpen = na
+var float prevClose = na
+var float lastInClose = na
+var int sStart = na
+var float cumPV = 0.0
+var float cumV = 0.0
+var int nPos = 0
+var float nEntry = na
+var float up = na
+var float lo = na
+var int nTrades = 0
+var int nWins = 0
+var float nNet = 0.0
+
+f_netNoise(pos, entry, px) =>
+    pos * (px / entry - 1) - 2 * COST
+
+if newNY
+    if nPos != 0 and not na(lastInClose)  // seans sonu mumu eksik kaldıysa
+        rr = f_netNoise(nPos, nEntry, lastInClose)
+        nTrades += 1
+        nWins += rr > 0 ? 1 : 0
+        nNet += rr
+        nPos := 0
+    sessN += 1
+    row = sessN % (LOOK + 1)
+    for k = 0 to SLOTS - 1
+        array.set(hist, row * SLOTS + k, na)
+    prevClose := lastInClose
+    sOpen := open
+    sStart := time
+    cumPV := 0.0
+    cumV := 0.0
+
+float vw = na
+bool goLong = false
+bool goShort = false
+bool exitL = false
+bool exitS = false
+float exitRet = na
+if inNY and not na(sStart)
+    v = nz(volume) > 0 ? volume : 1e-9
+    cumPV += hlc3 * v
+    cumV += v
+    vw := cumPV / cumV
+    lastInClose := close
+    m = int((time_close - sStart) / 60000)
+    if m > 0 and m % 30 == 0 and m <= SLOTS * 30
+        k = int(m / 30) - 1
+        row = sessN % (LOOK + 1)
+        // σ: önceki LOOK seansın aynı dakikadaki |fiyat/açılış − 1| ortalaması (bugün hariç)
+        float s = 0.0
+        int cnt = 0
+        for r = 0 to LOOK
+            if r != row
+                x = array.get(hist, r * SLOTS + k)
+                if not na(x)
+                    s += x
+                    cnt += 1
+        array.set(hist, row * SLOTS + k, math.abs(close / sOpen - 1))
+        ready = sessN >= LOOK
+        if cnt >= LOOK / 2 and not na(prevClose)
+            sig = s / cnt
+            up := math.max(sOpen, prevClose) * (1 + sig)
+            lo := math.min(sOpen, prevClose) * (1 - sig)
+            if nPos == 1 and close < math.max(up, vw)
+                exitRet := f_netNoise(nPos, nEntry, close)
+                nTrades += 1
+                nWins += exitRet > 0 ? 1 : 0
+                nNet += exitRet
+                exitL := true
+                nPos := 0
+            else if nPos == -1 and close > math.min(lo, vw)
+                exitRet := f_netNoise(nPos, nEntry, close)
+                nTrades += 1
+                nWins += exitRet > 0 ? 1 : 0
+                nNet += exitRet
+                exitS := true
+                nPos := 0
+            if nPos == 0 and ready
+                if close > up
+                    nPos := 1
+                    nEntry := close
+                    goLong := true
+                else if close < lo
+                    nPos := -1
+                    nEntry := close
+                    goShort := true
+        if m >= SLOTS * 30 and nPos != 0  // 16:00 NY: kapat
+            exitL := exitL or nPos == 1
+            exitS := exitS or nPos == -1
+            exitRet := f_netNoise(nPos, nEntry, close)
+            nTrades += 1
+            nWins += exitRet > 0 ? 1 : 0
+            nNet += exitRet
+            nPos := 0
+
+plot(showNoise and inNY ? up : na, "Gürültü üst bant", color.new(color.teal, 0), 1, plot.style_linebr)
+plot(showNoise and inNY ? lo : na, "Gürültü alt bant", color.new(color.maroon, 0), 1, plot.style_linebr)
+plot(showNoise and inNY ? vw : na, "Seans VWAP", color.new(color.orange, 20), 1, plot.style_linebr)
+bgcolor(showNoise and inNY and nPos == 1 ? color.new(color.green, 90) : showNoise and inNY and nPos == -1 ? color.new(color.red, 90) : na, title = "Momentum pozisyonu")
+plotshape(showNoise and goLong, "Momentum LONG", shape.triangleup, location.belowbar, color.green, text = "MOM L", textcolor = color.green, size = size.small)
+plotshape(showNoise and goShort, "Momentum SHORT", shape.triangledown, location.abovebar, color.red, text = "MOM S", textcolor = color.red, size = size.small)
+plotshape(showNoise and (exitL or exitS), "Momentum çıkış", shape.xcross, location.abovebar, color.gray, text = "çık", textcolor = color.gray, size = size.tiny)
+
+// ------------------------------------------------------------------ 2) Londra açılış kırılımı
+inRange = not na(time(timeframe.period, "0800-0815:1234567", LONTZ))
+inWin = not na(time(timeframe.period, "0815-1115:1234567", LONTZ))
+inTrade = not na(time(timeframe.period, "0815-1630:1234567", LONTZ))
+newRange = inRange and not inRange[1]
+lonClose = timestamp(LONTZ, year(time, LONTZ), month(time, LONTZ), dayofmonth(time, LONTZ), 16, 30)
+
+var float oHi = na
+var float oLo = na
+var int oState = 0      // 0 yok · 1 emir bekliyor · 2 aktif · 3 bitti
+var int oDir = 0
+var float oEntry = na
+var float oStop = na
+var int oTrades = 0
+var int oWins = 0
+var float oNetR = 0.0
+bool oTrig = false
+bool oEnd = false
+float oR = na
+
+f_netR(r, entry, stop) =>
+    r - 2 * COST * entry / math.abs(entry - stop)
+
+if newRange
+    oHi := high
+    oLo := low
+    oState := 0
+    oDir := 0
+else if inRange
+    oHi := math.max(oHi, high)
+    oLo := math.min(oLo, low)
+
+if inWin and oState == 0 and not na(oHi) and inRange[1]
+    oState := 1
+if oState == 2 and inTrade
+    if (oDir == 1 and low <= oStop) or (oDir == -1 and high >= oStop)
+        oR := f_netR(-1.0, oEntry, oStop)
+        oTrades += 1
+        oWins += oR > 0 ? 1 : 0
+        oNetR += oR
+        oEnd := true
+        oState := 3
+    else if time_close >= lonClose
+        oR := f_netR(oDir * (close - oEntry) / math.abs(oEntry - oStop), oEntry, oStop)
+        oTrades += 1
+        oWins += oR > 0 ? 1 : 0
+        oNetR += oR
+        oEnd := true
+        oState := 3
+if oState == 1
+    if not inWin
+        oState := 3
+    else
+        bUp = high > oHi
+        bDn = low < oLo
+        if bUp and bDn
+            oState := 3
+        else if bUp or bDn
+            oDir := bUp ? 1 : -1
+            oEntry := bUp ? oHi : oLo
+            oStop := bUp ? oLo : oHi
+            oTrig := true
+            oState := 2
+            if (oDir == 1 and low <= oStop) or (oDir == -1 and high >= oStop)
+                oR := f_netR(-1.0, oEntry, oStop)
+                oTrades += 1
+                oWins += oR > 0 ? 1 : 0
+                oNetR += oR
+                oEnd := true
+                oState := 3
+
+showOrbLines = showOrb and inTrade and not na(oHi)
+plot(showOrbLines ? oHi : na, "Londra aralık yüksek", color.new(color.blue, 0), 2, plot.style_linebr)
+plot(showOrbLines ? oLo : na, "Londra aralık düşük", color.new(color.purple, 0), 2, plot.style_linebr)
+plotshape(showOrb and oTrig and oDir == 1, "Londra LONG", shape.labelup, location.belowbar, color.blue, text = "LON L", textcolor = color.white, size = size.small)
+plotshape(showOrb and oTrig and oDir == -1, "Londra SHORT", shape.labeldown, location.abovebar, color.purple, text = "LON S", textcolor = color.white, size = size.small)
+if showOrb and oEnd
+    label.new(bar_index, high, str.format("LON {0,number,+0.00;-0.00}R", oR), color = oR > 0 ? color.green : color.red, textcolor = color.white, style = label.style_label_down, size = size.tiny)
+
+// ------------------------------------------------------------------ 3) fonlama aşırılığı
+frTicker = frSym != "" ? frSym : "BINANCE:" + syminfo.basecurrency + "USDT.P_FR"
+// önceki kapanmış saatin değerleri (tekrar çizim yok)
+frRank = request.security(frTicker, "60", ta.percentrank(ta.sma(close, 24), 720)[1], lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true) / 100
+atrH = request.security(syminfo.tickerid, "60", ta.atr(14)[1], lookahead = barmerge.lookahead_on)
+nyDecision = hour(time, NYTZ) == 9 and minute(time, NYTZ) == 30
+
+var int fDir = 0
+var float fEntry = na
+var float fStop = na
+var float fTgt = na
+var int fEnd = na
+var int fBusy = 0
+var int fTrades = 0
+var int fWins = 0
+var float fNetR = 0.0
+bool fOpenL = false
+bool fOpenS = false
+bool fClosed = false
+float fR = na
+
+
+if fDir != 0
+    if (fDir == 1 and low <= fStop) or (fDir == -1 and high >= fStop)
+        fR := f_netR(-1.0, fEntry, fStop)
+        fTrades += 1
+        fWins += fR > 0 ? 1 : 0
+        fNetR += fR
+        fClosed := true
+        fDir := 0
+    else if (fDir == 1 and high >= fTgt) or (fDir == -1 and low <= fTgt)
+        fR := f_netR(2.0, fEntry, fStop)
+        fTrades += 1
+        fWins += fR > 0 ? 1 : 0
+        fNetR += fR
+        fClosed := true
+        fDir := 0
+    else if time_close >= fEnd
+        fR := f_netR(fDir * (close - fEntry) / math.abs(fEntry - fStop), fEntry, fStop)
+        fTrades += 1
+        fWins += fR > 0 ? 1 : 0
+        fNetR += fR
+        fClosed := true
+        fDir := 0
+if fDir == 0 and nyDecision and not na(frRank) and not na(atrH) and time_close > fBusy
+    d = frRank >= FQ ? -1 : frRank <= 1 - FQ ? 1 : 0
+    if d != 0
+        fDir := d
+        fEntry := close
+        fStop := close - d * 1.5 * atrH
+        fTgt := close + d * 2.0 * 1.5 * atrH
+        fEnd := time_close + 24 * 3600000
+        fBusy := fEnd
+        fOpenL := d == 1
+        fOpenS := d == -1
+
+plot(showFund and fDir != 0 ? fStop : na, "Fonlama stop", color.new(color.red, 30), 1, plot.style_linebr)
+plot(showFund and fDir != 0 ? fTgt : na, "Fonlama hedef", color.new(color.green, 30), 1, plot.style_linebr)
+plotshape(showFund and fOpenL, "Fonlama LONG", shape.diamond, location.belowbar, color.lime, text = "FON L", textcolor = color.lime, size = size.small)
+plotshape(showFund and fOpenS, "Fonlama SHORT", shape.diamond, location.abovebar, color.fuchsia, text = "FON S", textcolor = color.fuchsia, size = size.small)
+if showFund and fClosed
+    label.new(bar_index, low, str.format("FON {0,number,+0.00;-0.00}R", fR), color = fR > 0 ? color.green : color.red, textcolor = color.white, style = label.style_label_up, size = size.tiny)
+
+// ------------------------------------------------------------------ uyarılar (TradingView alarmı: "Herhangi bir alert() çağrısı")
+if goLong
+    alert(syminfo.ticker + " MOMENTUM LONG ≈ " + str.tostring(close, format.mintick) + " · çıkış: 30 dk kapanışı " + str.tostring(math.max(up, vw), format.mintick) + " altı veya 16:00 NY", alert.freq_once_per_bar_close)
+if goShort
+    alert(syminfo.ticker + " MOMENTUM SHORT ≈ " + str.tostring(close, format.mintick) + " · çıkış: 30 dk kapanışı " + str.tostring(math.min(lo, vw), format.mintick) + " üstü veya 16:00 NY", alert.freq_once_per_bar_close)
+if exitL or exitS
+    alert(syminfo.ticker + " MOMENTUM KAPAT @ " + str.tostring(close, format.mintick) + " · net " + str.tostring(exitRet * 100, "#.##") + "%", alert.freq_once_per_bar_close)
+if showOrb and oState == 1 and inRange[1]
+    alert(syminfo.ticker + " LONDRA KIRILIMI aralık " + str.tostring(oLo, format.mintick) + " – " + str.tostring(oHi, format.mintick) + " · LONG > yüksek, SHORT < düşük, stop karşı uç, 16:30 Londra kapat", alert.freq_once_per_bar_close)
+if showOrb and oTrig
+    alert(syminfo.ticker + " LONDRA KIRILIMI " + (oDir == 1 ? "LONG" : "SHORT") + " giriş " + str.tostring(oEntry, format.mintick) + " stop " + str.tostring(oStop, format.mintick), alert.freq_once_per_bar_close)
+if showFund and (fOpenL or fOpenS)
+    alert(syminfo.ticker + " FONLAMA " + (fOpenL ? "LONG" : "SHORT") + " giriş " + str.tostring(fEntry, format.mintick) + " stop " + str.tostring(fStop, format.mintick) + " hedef " + str.tostring(fTgt, format.mintick) + " · en fazla 24 saat", alert.freq_once_per_bar_close)
+
+// ------------------------------------------------------------------ sonuç tablosu (grafikteki geçmiş, net maliyet sonrası)
+var table tb = table.new(position.top_right, 4, 5, bgcolor = color.new(#131a26, 5), border_width = 1)
+if showTable and barstate.islast
+    table.cell(tb, 0, 0, "IMPERION GI", text_color = color.white)
+    table.cell(tb, 1, 0, "İşlem", text_color = color.white)
+    table.cell(tb, 2, 0, "Kazanan", text_color = color.white)
+    table.cell(tb, 3, 0, "Net", text_color = color.white)
+    table.cell(tb, 0, 1, "Momentum (NY)", text_color = color.silver)
+    table.cell(tb, 1, 1, str.tostring(nTrades), text_color = color.white)
+    table.cell(tb, 2, 1, nTrades > 0 ? str.tostring(100.0 * nWins / nTrades, "#") + "%" : "—", text_color = color.white)
+    table.cell(tb, 3, 1, str.tostring(nNet * 100, "+#.##;-#.##") + "%", text_color = nNet >= 0 ? color.lime : color.red)
+    table.cell(tb, 0, 2, "Londra kırılımı", text_color = color.silver)
+    table.cell(tb, 1, 2, str.tostring(oTrades), text_color = color.white)
+    table.cell(tb, 2, 2, oTrades > 0 ? str.tostring(100.0 * oWins / oTrades, "#") + "%" : "—", text_color = color.white)
+    table.cell(tb, 3, 2, str.tostring(oNetR, "+#.##;-#.##") + "R", text_color = oNetR >= 0 ? color.lime : color.red)
+    table.cell(tb, 0, 3, "Fonlama", text_color = color.silver)
+    table.cell(tb, 1, 3, str.tostring(fTrades), text_color = color.white)
+    table.cell(tb, 2, 3, fTrades > 0 ? str.tostring(100.0 * fWins / fTrades, "#") + "%" : "—", text_color = color.white)
+    table.cell(tb, 3, 3, str.tostring(fNetR, "+#.##;-#.##") + "R", text_color = fNetR >= 0 ? color.lime : color.red)
+    table.cell(tb, 0, 4, "Fonlama sırası", text_color = color.silver)
+    table.cell(tb, 1, 4, na(frRank) ? "veri yok" : str.tostring(frRank * 100, "#") + "%", text_color = color.white)
+    table.cell(tb, 2, 4, "maliyet", text_color = color.silver)
+    table.cell(tb, 3, 4, str.tostring(COST * 100, "#.###") + "%/yön", text_color = color.white)

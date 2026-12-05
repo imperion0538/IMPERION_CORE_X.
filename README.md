@@ -26,6 +26,15 @@ birebir aynı işlemleri ürettiği geçmiş veriyle doğrulandı (Londra kırı
 | A+/A kurulum kuralı (kuantum motoru) | ❌ Kanıtlanmadı; anlık bildirimi varsayılan kapalı |
 | Likidite süpürme, VWAP geri çekilme, ilk yarım saat momentumu, 21–23 UTC saat etkisi | ❌ Düşük maliyette de elendi (`research/`) |
 
+## TradingView indikatörü
+`tradingview/imperion_quantum_daytrade.pine` — aynı üç gün içi sinyalin Pine Script v6 karşılığı
+(TradingView hesabında "IMPERION Quantum Gün İçi" olarak kayıtlı). BTC veya ETH, 15 dk grafikte kullanın.
+Gürültü bantları + VWAP, Londra aralığı, giriş/çıkış işaretleri, fonlama stop/hedef çizgileri, net sonuç tablosu
+ve `alert()` uyarıları ("Herhangi bir alert() çağrısı" ile alarm kurulur).
+Doğrulama: BINANCE:BTCUSDT 15 dk, 2026-05-01 → 2026-12-05: momentum ve Londra kırılımı sonuçları araştırma
+koduyla birebir aynı (194 / 197 işlem). Fonlama için TradingView'deki Binance fonlama serisi (`…USDT.P_FR`)
+kullanılır; araştırma Hyperliquid fonlamasıyla yapıldığı için bu kısım yaklaşık karşılıktır.
+
 ## Veri kaynakları (çok borsalı uzlaşı, anahtarsız public API)
 
 | Piyasa | Gerçek zamanlı kaynaklar | Yedek |
