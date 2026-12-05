@@ -6,13 +6,13 @@
 //   MOM — gürültü alanı momentumu, NY seansı 09:30–16:00, yarım saatte bir karar, en geç 16:00 kapat
 //   LON — Londra açılış kırılımı, aralık 08:00–08:15, 08:15–11:15 ilk kırılım, stop karşı uç, 16:30 kapat
 // Isı / Kurutoga / balina bağlamdır; kurulumu değiştirmez. Emir vermez. Yatırım tavsiyesi değildir.
-indicator("IMPERION Pro", shorttitle = "IMPERION Pro", overlay = true, max_labels_count = 500, max_boxes_count = 300, max_lines_count = 50)
+indicator("IMPERION Pro", shorttitle = "IMPERION Pro", overlay = true, max_labels_count = 500, max_boxes_count = 300, max_lines_count = 50, max_polylines_count = 20)
 
 // ================================================================== girdiler
 GS = "Strateji (15 dk)"
 showMom = input.bool(true, "Momentum kurulumu (NY)", group = GS)
 showLon = input.bool(true, "Londra kırılımı", group = GS)
-showBands = input.bool(true, "Momentum bantları", group = GS)
+showBands = input.bool(false, "Momentum bantları", group = GS)
 COST = input.float(0.01, "Tek yön maliyet (%)", minval = 0, step = 0.005, group = GS) / 100
 cLong = input.color(#089981, "Long / Short / Londra", inline = "sc", group = GS)
 cShort = input.color(#f23645, "", inline = "sc", group = GS)
@@ -21,16 +21,19 @@ cLon = input.color(#2962ff, "", inline = "sc", group = GS)
 GH = "Isı mumları"
 showHeat = input.bool(true, "Isı mumları", group = GH)
 heatLen = input.int(50, "Uzunluk", minval = 5, group = GH)
-cold = input.color(#131722, "Soğuk / orta / sıcak", inline = "hc", group = GH)
-mid = input.color(#b2b5be, "", inline = "hc", group = GH)
-hot = input.color(#26a69a, "", inline = "hc", group = GH)
+cold = input.color(#000000, "Soğuk / orta / sıcak", inline = "hc", group = GH)
+mid = input.color(#c3c6ce, "", inline = "hc", group = GH)
+hot = input.color(#66bb6a, "", inline = "hc", group = GH)
 showHeatLv = input.bool(true, "Uç seviyeler ve %", group = GH)
-showMeter = input.bool(true, "Isı çubuğu (alt orta)", group = GH)
+showMeter = input.bool(false, "Isı çubuğu (alt orta)", group = GH)
 
 GK = "Kurutoga"
 showKur = input.bool(true, "Kurutoga sütunları", group = GK)
 kurLen = input.int(14, "Uzunluk", minval = 2, group = GK)
-kBull = input.color(#26a69a, "Yukarı / aşağı", inline = "kc", group = GK)
+kurN = input.int(400, "Sütun sayısı (son mumlar)", minval = 50, maxval = 1500, group = GK)
+kurZero = input.float(78, "Sıfır çizgisi yüksekliği (%)", minval = 0, maxval = 100, group = GK)
+kurAmp = input.float(55, "Sütun boyu (%)", minval = 5, maxval = 100, group = GK)
+kBull = input.color(#66bb6a, "Yukarı / aşağı", inline = "kc", group = GK)
 kBear = input.color(#9598a1, "", inline = "kc", group = GK)
 
 GW = "Balina haritası"
@@ -50,17 +53,61 @@ LONTZ = "Europe/London"
 f_pct(x) => str.tostring(x * 100, "+0.00;-0.00") + "%"
 f_px(x) => str.tostring(x, format.mintick)
 
-// ================================================================== KURUTOGA (fiyat ölçeğinde: aralık ortasından kapanışa sütun)
+// ================================================================== KURUTOGA (ayrı ölçekli görünüm: sıfır çizgisinden sütunlar)
 f_mid(n) => (ta.highest(high, n) + ta.lowest(low, n)) / 2
 m1 = f_mid(kurLen)
 m2 = f_mid(math.round(kurLen * 1.5))
 m3 = f_mid(kurLen * 2)
-f_kc(m, tr) => color.new(close >= m ? kBull : kBear, tr)
-plotcandle(showKur ? m3 : na, showKur ? math.max(m3, close) : na, showKur ? math.min(m3, close) : na, showKur ? close : na, "Kurutoga yavaş", f_kc(m3, 88), color.new(kBear, 100), bordercolor = color.new(kBear, 100), display = display.pane)
-plotcandle(showKur ? m2 : na, showKur ? math.max(m2, close) : na, showKur ? math.min(m2, close) : na, showKur ? close : na, "Kurutoga orta", f_kc(m2, 82), color.new(kBear, 100), bordercolor = color.new(kBear, 100), display = display.pane)
-plotcandle(showKur ? m1 : na, showKur ? math.max(m1, close) : na, showKur ? math.min(m1, close) : na, showKur ? close : na, "Kurutoga hızlı", f_kc(m1, 74), color.new(kBear, 100), bordercolor = color.new(kBear, 100), display = display.pane)
 [dH, dL] = request.security(syminfo.tickerid, "D", [ta.highest(high, kurLen)[1], ta.lowest(low, kurLen)[1]], lookahead = barmerge.lookahead_on)
 kD = close - (dH + dL) / 2
+var array<float> kA1 = array.new_float()
+var array<float> kA2 = array.new_float()
+var array<float> kA3 = array.new_float()
+var array<float> kAH = array.new_float()
+kA1.push(close - m1)
+kA2.push(close - m2)
+kA3.push(close - m3)
+kAH.push(nz(kD))
+if kA1.size() > kurN
+    kA1.shift()
+    kA2.shift()
+    kA3.shift()
+    kAH.shift()
+var array<polyline> kPolys = array.new<polyline>()
+var line kZero = na
+f_cols(array<float> a, float base, float k, int sgn, int i0) =>
+    pts = array.new<chart.point>()
+    for j = 0 to a.size() - 1
+        d = a.get(j)
+        x = i0 + j
+        pts.push(chart.point.from_index(x, base))
+        pts.push(chart.point.from_index(x, base + (d * sgn > 0 ? d * k : 0.0)))
+        pts.push(chart.point.from_index(x, base))
+    pts
+kHi = ta.highest(high, kurN)
+kLo = ta.lowest(low, kurN)
+if barstate.islast and showKur
+    for p in kPolys
+        p.delete()
+    kPolys.clear()
+    line.delete(kZero)
+    n = kA1.size()
+    i0 = bar_index - n + 1
+    rng = kHi - kLo
+    base = kLo + rng * kurZero / 100
+    float mx = 0.0
+    for j = 0 to n - 1
+        mx := math.max(mx, math.abs(kA1.get(j)), math.abs(kA2.get(j)), math.abs(kA3.get(j)), math.abs(kAH.get(j)))
+    k = mx > 0 ? rng * kurAmp / 100 / mx : 0.0
+    kPolys.push(polyline.new(f_cols(kAH, base, k, 1, i0), line_color = color.new(kBull, 88), line_width = 3))
+    kPolys.push(polyline.new(f_cols(kAH, base, k, -1, i0), line_color = color.new(kBear, 88), line_width = 3))
+    kPolys.push(polyline.new(f_cols(kA3, base, k, 1, i0), line_color = color.new(kBull, 80), line_width = 3))
+    kPolys.push(polyline.new(f_cols(kA3, base, k, -1, i0), line_color = color.new(kBear, 80), line_width = 3))
+    kPolys.push(polyline.new(f_cols(kA2, base, k, 1, i0), line_color = color.new(kBull, 70), line_width = 3))
+    kPolys.push(polyline.new(f_cols(kA2, base, k, -1, i0), line_color = color.new(kBear, 70), line_width = 3))
+    kPolys.push(polyline.new(f_cols(kA1, base, k, 1, i0), line_color = color.new(kBull, 55), line_width = 3))
+    kPolys.push(polyline.new(f_cols(kA1, base, k, -1, i0), line_color = color.new(kBear, 55), line_width = 3))
+    kZero := line.new(i0, base, bar_index, base, extend = extend.right, color = color.new(#131722, 40), style = line.style_dotted, width = 1)
 
 // ================================================================== ISI MUMLARI (Price Heat Meter mantığı)
 var int countUp = 0
@@ -257,12 +304,12 @@ if showMom and tfOK
     if (not na(exitRet) or sessEnd) and not na(mBox)
         box.set_right(mBox, sessEnd ? bar_index - 1 : bar_index)
         if not na(exitRet)
-            box.set_text(mBox, (exitDir == 1 ? "MOM LONG  " : "MOM SHORT  ") + f_pct(exitRet))
+            box.set_text(mBox, f_pct(exitRet))
         mBox := na
     if goLong or goShort
         cc = goLong ? cLong : cShort
         lvl = goLong ? math.max(up, vw) : math.min(lo, vw)
-        mBox := box.new(bar_index, math.max(close, lvl), bar_index + 1, math.min(close, lvl), border_color = color.new(cc, 55), border_width = 1, bgcolor = color.new(cc, 86), text = goLong ? "MOM LONG" : "MOM SHORT", text_size = size.small, text_color = cc, text_halign = text.align_left, text_valign = goLong ? text.align_top : text.align_bottom)
+        mBox := box.new(bar_index, math.max(close, lvl), bar_index + 1, math.min(close, lvl), border_color = color.new(cc, 100), border_width = 0, bgcolor = color.new(cc, 88), text = goLong ? "LONG" : "SHORT", text_size = size.tiny, text_color = cc, text_halign = text.align_left, text_valign = goLong ? text.align_top : text.align_bottom)
     else if nPos != 0 and not na(mBox)
         box.set_right(mBox, bar_index + 1)
         if nPos == 1
@@ -283,12 +330,12 @@ if barstate.islast
     if showMom and tfOK and inNY and nPos == 0 and not na(up)
         sL := line.new(bar_index, up, bar_index + 10, up, color = color.new(cLong, 20), style = line.style_dashed, width = 1)
         sS := line.new(bar_index, lo, bar_index + 10, lo, color = color.new(cShort, 20), style = line.style_dashed, width = 1)
-        sLl := label.new(bar_index + 10, up, "LONG kurulum · 30 dk kapanış > " + f_px(up), style = label.style_label_left, color = color(na), textcolor = cLong, size = size.small)
-        sSl := label.new(bar_index + 10, lo, "SHORT kurulum · 30 dk kapanış < " + f_px(lo), style = label.style_label_left, color = color(na), textcolor = cShort, size = size.small)
+        sLl := label.new(bar_index + 10, up, "LONG > " + f_px(up), style = label.style_label_left, color = color(na), textcolor = cLong, size = size.tiny)
+        sSl := label.new(bar_index + 10, lo, "SHORT < " + f_px(lo), style = label.style_label_left, color = color(na), textcolor = cShort, size = size.tiny)
     else if showMom and tfOK and nPos != 0
         cc = nPos == 1 ? cLong : cShort
         sL := line.new(bar_index, exitLvl, bar_index + 10, exitLvl, color = color.new(cc, 20), style = line.style_dotted, width = 1)
-        sLl := label.new(bar_index + 10, exitLvl, "çıkış · 30 dk kapanış " + (nPos == 1 ? "< " : "> ") + f_px(exitLvl), style = label.style_label_left, color = color(na), textcolor = cc, size = size.small)
+        sLl := label.new(bar_index + 10, exitLvl, "çıkış " + f_px(exitLvl), style = label.style_label_left, color = color(na), textcolor = cc, size = size.tiny)
 
 // ================================================================== LON — Londra açılış kırılımı
 inRange = not na(time(timeframe.period, "0800-0815:1234567", LONTZ))
@@ -325,7 +372,7 @@ else if inRange
 if inWin and oState == 0 and not na(oHi) and inRange[1]
     oState := 1
     if showLon and tfOK
-        oBox := box.new(oStart, oHi, lonClose, oLo, xloc = xloc.bar_time, border_color = color.new(cLon, 55), bgcolor = color.new(cLon, 92), text = "Londra aralığı · L > " + f_px(oHi) + " · S < " + f_px(oLo), text_size = size.tiny, text_color = color.new(cLon, 10), text_halign = text.align_left, text_valign = text.align_top)
+        oBox := box.new(oStart, oHi, lonClose, oLo, xloc = xloc.bar_time, border_color = color.new(cLon, 100), bgcolor = color.new(cLon, 93))
 if oState == 2 and inTrade
     if (oDir == 1 and low <= oStop) or (oDir == -1 and high >= oStop)
         oR := f_netR(-1.0, oEntry, oStop)
@@ -349,7 +396,7 @@ if oState == 1
                 oR := f_netR(-1.0, oEntry, oStop)
 if oTrig and showLon and tfOK
     cc = oDir == 1 ? cLong : cShort
-    oZone := box.new(time, math.max(oEntry, oStop), lonClose, math.min(oEntry, oStop), xloc = xloc.bar_time, border_color = color.new(cc, 50), bgcolor = color.new(cc, 84), text = (oDir == 1 ? "LON LONG " : "LON SHORT ") + f_px(oEntry) + " · stop " + f_px(oStop), text_size = size.small, text_color = cc, text_halign = text.align_left, text_valign = oDir == 1 ? text.align_top : text.align_bottom)
+    oZone := box.new(time, math.max(oEntry, oStop), lonClose, math.min(oEntry, oStop), xloc = xloc.bar_time, border_color = color.new(cc, 100), bgcolor = color.new(cc, 88), text = oDir == 1 ? "LON LONG" : "LON SHORT", text_size = size.tiny, text_color = cc, text_halign = text.align_left, text_valign = oDir == 1 ? text.align_top : text.align_bottom)
 if not na(oR)
     oTrades += 1
     oWins += oR > 0 ? 1 : 0
@@ -358,7 +405,7 @@ if not na(oR)
     oState := 3
     if showLon and tfOK and not na(oZone)
         box.set_right(oZone, time_close)
-        box.set_text(oZone, (oDir == 1 ? "LON LONG  " : "LON SHORT  ") + str.tostring(oR, "+0.00;-0.00") + "R")
+        box.set_text(oZone, "LON " + str.tostring(oR, "+0.00;-0.00") + "R")
 
 // ================================================================== uyarılar ("Herhangi bir alert() çağrısı")
 if tfOK and showMom and goLong
@@ -378,8 +425,8 @@ if tfOK and showLon and not na(oR)
 pos = panelPos == "Sağ üst" ? position.top_right : panelPos == "Sağ alt" ? position.bottom_right : panelPos == "Sol üst" ? position.top_left : position.bottom_left
 var table tb = table.new(pos, 2, 5, bgcolor = color.new(#ffffff, 0), frame_color = #e0e3eb, frame_width = 1, border_color = #f0f3fa, border_width = 1)
 f_row(r, a, b, c) =>
-    table.cell(tb, 0, r, a, text_color = #787b86, text_size = size.small, text_halign = text.align_left)
-    table.cell(tb, 1, r, b, text_color = c, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 0, r, a, text_color = #787b86, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(tb, 1, r, b, text_color = c, text_size = size.tiny, text_halign = text.align_left)
 f_ar(x) => x > 0 ? "▲" : "▼"
 if showPanel and barstate.islast
     f_row(0, "IMPERION Pro", tfOK ? syminfo.ticker + " · 15 dk" : "kurulumlar için 15 dk grafik", tfOK ? #131722 : cShort)
