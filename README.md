@@ -36,11 +36,10 @@ koduyla birebir aynı (194 / 197 işlem). Fonlama için TradingView'deki Binance
 kullanılır; araştırma Hyperliquid fonlamasıyla yapıldığı için bu kısım yaklaşık karşılıktır.
 
 ### IMPERION Pro
-`tradingview/imperion_pro.pine` (TradingView'de "IMPERION Pro"). Kullanıcının üç göstergesinin görsel katmanı tek göstergede
-(Price Heat Meter © ChartPrime, Whalemap © StratifyTrade, Kurutoga Histogram — MPL 2.0): ısı mumları + uç seviyeler/% +
-alt ısı çubuğu, fiyat ölçeğinde Kurutoga sütunları, balina balonları. Üzerine IMPERION kurulumları: momentum LONG/SHORT
-tetik seviyeleri, giriş bölgesi kutuları (giriş → çıkış seviyesi), Londra aralığı ve giriş/stop bölgesi. Bağlam kurulumu
-değiştirmez. Kurulumlar yalnız 15 dk grafikte.
+`tradingview/imperion_pro.pine` (TradingView'de "IMPERION Pro") — kurulum katmanı. Mevcut grafiğin (ısı mumları, Kurutoga,
+balina haritası) üstüne biner; mumlara ve ölçeğe dokunmaz. Gösterir: LONG/SHORT giriş etiketi, soluk işlem bölgesi
+(giriş → çıkış seviyesi), işlem sonucu, Londra aralığı, sağ kenarda bekleyen kurulum / açık işlem seviyeleri,
+küçük durum + geçmiş paneli ve `alert()` uyarıları. Yalnız 15 dk grafikte.
 
 ## Veri kaynakları (çok borsalı uzlaşı, anahtarsız public API)
 
