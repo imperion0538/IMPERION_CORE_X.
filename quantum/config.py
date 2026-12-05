@@ -94,7 +94,8 @@ class Settings:
     scan_seconds: int = field(default_factory=lambda: int(_env("SCAN_SECONDS", "300") or 300))
     # Planlı raporlar (UTC, HH:MM virgüllü). TR saati = UTC+3.
     report_times_utc: str = field(default_factory=lambda: _env("REPORT_TIMES_UTC", "06:30,12:00,20:30"))
-    alerts_enabled: bool = field(default_factory=lambda: _env("ALERTS_ENABLED", "1") != "0")
+    # Anlık kurulum bildirimleri: strateji doğrulanana kadar varsayılan KAPALI (kurulumlar yine kaydedilir ve ölçülür).
+    alerts_enabled: bool = field(default_factory=lambda: _env("ALERTS_ENABLED", "0") == "1")
     min_alert_grade: str = field(default_factory=lambda: _env("MIN_ALERT_GRADE", "A"))
     news_filter: bool = field(default_factory=lambda: _env("NEWS_FILTER", "1") != "0")
     # DRY_RUN=1: Telegram'a hiçbir şey gönderilmez, mesajlar yalnız log'a yazılır (kurulum testi için).

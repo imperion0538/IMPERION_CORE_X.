@@ -72,6 +72,7 @@ Her pazar haftalık strateji laboratuvarı raporu gelir.
 | `TELEGRAM_CHAT_ID` | Bildirimlerin gideceği sohbet. Bot yalnız bu sohbetten komut kabul eder |
 | `DATABASE_URL` | Railway Postgres referansı (`${{Postgres.DATABASE_URL}}`) |
 | `REPORT_TIMES_UTC` | Planlı rapor saatleri, örn. `06:30,12:00,20:30` |
+| `ALERTS_ENABLED` | `0` (varsayılan): anlık kurulum bildirimi gönderilmez, kurulumlar yalnız kaydedilip ölçülür. `1`: gönderilir. Telegram'dan `/aktif` · `/sessiz` ile de değişir |
 | `MIN_ALERT_GRADE` | `A` (A+ ve A gönderilir) veya `A+` |
 | `SCAN_SECONDS` | Tarama periyodu (varsayılan 300) |
 | `NEWS_FILTER` | `1` / `0`: yüksek etkili ABD haberi ±30 dk filtresi |
