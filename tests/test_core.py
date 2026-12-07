@@ -399,3 +399,35 @@ def test_signal_ledger_and_daytrade_message(tmp_path):
     msg = report.daytrade_msg({}, {"BTC": o}, {"BTC": {"rank": 0.97, "open": None}}, {}, {"BTC": {"n": 0}},
                               led.stats(30), led.stats())
     assert "SHORT bölgesi" in msg and "Londra kırılımı BTC" in msg
+
+
+def test_telegram_chunks_preserve_long_lines():
+    from quantum.telegram import chunks
+
+    message = "başlık\n" + "a" * 50 + "\nson"
+    parts = chunks(message, limit=20)
+    assert all(0 < len(part) <= 20 for part in parts)
+    assert "".join(parts) == message
+
+
+def test_combine_rejects_invalid_ohlcv():
+    from quantum.data import combine
+
+    primary = _cd([1000, 2000, 3000], [90, 95, 99])
+    primary.o[0] = np.nan
+    primary.h[1] = np.inf
+    primary.v[2] = np.inf
+    backup = _cd([1000, 2000, 3000], [100, 101, 102])
+
+    result, info = combine([("primary", primary), ("backup", backup)])
+    np.testing.assert_array_equal(result.c, backup.c)
+    assert not info["primary"]["used"].any()
+    assert np.isfinite(result.v).all()
+
+
+def test_negative_setups_limit_rejected():
+    from fastapi.testclient import TestClient
+    from quantum.app import app
+
+    client = TestClient(app)
+    assert client.get("/api/setups", params={"limit": -1}).status_code == 422

@@ -112,7 +112,7 @@ def combine(series: list[tuple[str, Candles]], tol: float = OUTLIER_TOL) -> tupl
     V = np.zeros((k, n))
     for j, (_, cd) in enumerate(series):
         idx = np.searchsorted(T, cd.t)
-        ok = (cd.v > 0) & np.isfinite(cd.c) & (cd.c > 0)
+        ok = np.logical_and.reduce([np.isfinite(a) & (a > 0) for a in (cd.o, cd.h, cd.l, cd.c, cd.v)])
         O[j, idx[ok]], H[j, idx[ok]], L[j, idx[ok]], C[j, idx[ok]] = cd.o[ok], cd.h[ok], cd.l[ok], cd.c[ok]
         V[j, idx[ok]] = cd.v[ok]
     info: dict[str, dict] = {}
@@ -130,7 +130,7 @@ def combine(series: list[tuple[str, Candles]], tol: float = OUTLIER_TOL) -> tupl
     with np.errstate(all="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         med = np.nanmedian(C, axis=0)
-        # en az 3 kaynak varsa çoğunluktan sapan atılır; 2 kaynakta karar verilemez, ortalama alınır
+        # en az 3 kaynak varsa medyandan sapan kaynak atılır
         bad = present & (np.abs(C / med - 1) > tol) & (present.sum(axis=0) >= 3)
     # 3'ten az kaynak varsa çoğunluk oluşmaz: referans kaynak varsa fiyat ondan alınır, diğerleri yedektir
     few = (present.sum(axis=0) < 3) & present[0]
@@ -285,16 +285,22 @@ class MarketData:
             return out
 
         got = await load([f for f in mk.feeds if not f.backup])
-        if not got:
-            got = await load([f for f in mk.feeds if f.backup])
         if mk.hours == "cme":
             got = [(f, _filter(cd, cme_open)) for f, cd in got]
         cd, info = combine([(f.name, c) for f, c in got])
+        if not len(cd):
+            backup = await load([f for f in mk.feeds if f.backup])
+            if mk.hours == "cme":
+                backup = [(f, _filter(c, cme_open)) for f, c in backup]
+            cd, backup_info = combine([(f.name, c) for f, c in backup])
+            got += backup
+            info.update(backup_info)
         now_ms = int(time.time() * 1000)
         last_closed = int(np.searchsorted(cd.t, now_ms - step, side="right")) - 1 if len(cd) else -1
         for f, _ in got:
             i = info.get(f.name)
-            if not i:
+            if not i or not i["used"].any():
+                sts[f].error = "geçerli mum yok"
                 continue
             s = sts[f]
             s.ok, s.bars, s.last_t, s.last_c = True, i["bars"], i["last_t"], i["last_c"]
