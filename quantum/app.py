@@ -5,9 +5,9 @@ import asyncio
 import html
 import logging
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from . import learning, report
@@ -24,12 +24,21 @@ engine: Engine | None = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global engine
-    engine = Engine()
-    task = asyncio.create_task(engine.run())
-    yield
-    task.cancel()
-    await engine.data.close()
-    await engine.tg.close()
+    running = engine = Engine()
+    task = asyncio.create_task(running.run())
+    try:
+        yield
+    finally:
+        engine = None
+        task.cancel()
+        try:
+            with suppress(asyncio.CancelledError):
+                await task
+        finally:
+            try:
+                await asyncio.gather(running.data.close(), running.tg.close())
+            finally:
+                running.store.close()
 
 
 app = FastAPI(title="IMPERION QUANTUM", lifespan=lifespan)
@@ -100,7 +109,7 @@ def one_analysis(market: str):
 
 
 @app.get("/api/setups")
-def setups(limit: int = 50):
+def setups(limit: int = Query(50, ge=0)):
     e = _eng()
     rows = e.store.query("SELECT id, created, market, state, direction, grade, entry, stop, tp1, tp2, tp3, prob, "
                          "ev_r, p_tp1, alerted, status, outcome_r FROM setups ORDER BY created DESC LIMIT ?",

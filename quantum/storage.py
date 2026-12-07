@@ -86,32 +86,41 @@ class Store:
 
     def exec(self, sql: str, params: tuple = ()) -> None:
         with self._lock:
+            if self.pg and self._conn.closed:
+                self._reconnect()
+            cur = self._conn.cursor()
             try:
-                cur = self._conn.cursor()
                 cur.execute(self._q(sql), params)
                 if not self.pg:
                     self._conn.commit()
-            except Exception:
-                if self.pg:
-                    self._reconnect()
-                    cur = self._conn.cursor()
-                    cur.execute(self._q(sql), params)
-                else:
-                    raise
+            except sqlite3.Error:
+                self._conn.rollback()
+                raise
+            finally:
+                cur.close()
 
     def query(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
         with self._lock:
             try:
-                cur = self._conn.cursor()
-                cur.execute(self._q(sql), params)
+                return self._query(sql, params)
             except Exception:
-                if not self.pg:
+                if not self.pg or not self._conn.closed:
                     raise
                 self._reconnect()
-                cur = self._conn.cursor()
-                cur.execute(self._q(sql), params)
+                return self._query(sql, params)
+
+    def _query(self, sql: str, params: tuple) -> list[dict[str, Any]]:
+        cur = self._conn.cursor()
+        try:
+            cur.execute(self._q(sql), params)
             cols = [c[0] for c in cur.description]
             return [dict(zip(cols, row)) for row in cur.fetchall()]
+        finally:
+            cur.close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
 
     def _reconnect(self) -> None:
         import psycopg

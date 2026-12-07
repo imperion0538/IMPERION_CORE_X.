@@ -25,6 +25,7 @@ class Engine:
         self.tg = Telegram(settings.telegram_token, settings.telegram_chat_id, settings.dry_run)
         self.news = NewsCalendar()
         self.latest: dict[str, Analysis | Exception] = {}
+        self._scan_lock = asyncio.Lock()
         self.last_scan = 0.0
         self.scan_errors = 0
         self.started = time.time()
@@ -43,10 +44,13 @@ class Engine:
 
     # ------------------------------------------------------------------ tarama
     async def scan(self) -> None:
+        async with self._scan_lock:
+            await self._scan()
+
+    async def _scan(self) -> None:
         if settings.news_filter:
             await self.news.refresh(self.data.http)
         self.latest = await analyse_all(self.data, self.priors(), self.news)
-        self.last_scan = time.time()
         min_rank = GRADE_RANK.get(settings.min_alert_grade, 1)
         for key, a in self.latest.items():
             if isinstance(a, Exception):
@@ -55,8 +59,10 @@ class Engine:
             for s in a.setups:
                 send = (self.alerts_on and GRADE_RANK[s.grade] <= min_rank
                         and not learning.recently_alerted(self.store, s.market, s.direction))
-                if learning.record(self.store, s, alerted=send) and send:
-                    await self.tg.send(report.setup_msg(s))
+                if learning.record(self.store, s, alerted=False) and send:
+                    if await self.tg.send(report.setup_msg(s)):
+                        self.store.exec("UPDATE setups SET alerted = 1 WHERE id = ?",
+                                        (learning.setup_id(s),))
         await self._noise_step()
         closed = await learning.resolve_open(self.store, self.data)
         for r in closed:
@@ -65,6 +71,10 @@ class Engine:
                 await self.tg.send(f"{icon} <b>Kurulum sonucu</b> · {r['market']} {r['state']} {r['grade']}: "
                                    f"<b>{r['outcome_r']:+.2f}R</b>\n<i>Plan simülasyonu (TP1 %50 · TP2 %40 · "
                                    f"TP3 %10, stop taşıma ile).</i>")
+
+        if not any(isinstance(a, Analysis) for a in self.latest.values()):
+            raise RuntimeError("Hiçbir piyasa analiz edilemedi")
+        self.last_scan = time.time()
 
     async def _noise_step(self) -> None:
         """Gün içi sinyaller: gürültü alanı (BTC/ETH), Londra kırılımı (BTC), fonlama aşırılığı (BTC/ETH)."""
@@ -99,7 +109,8 @@ class Engine:
         o = daytrade.orb_evaluate(mk, cd, now_ms)
         self.orb[mk] = o
         key = f"orb:{mk}:{o.date}"
-        done = set(self.store.get(key, []))
+        previous = set(self.store.get(key, []))
+        done = previous.copy()
         msgs = []
         if o.hi is not None and "plan" not in done and o.status in ("emir", "aktif"):
             done.add("plan")
@@ -116,11 +127,11 @@ class Engine:
         if o.status in ("iptal", "pencere") and "plan" in done and "end" not in done:
             done.add("end")
             msgs.append(report.orb_cancel_msg(o))
-        if msgs:
+        if done != previous:
             self.store.set(key, sorted(done))
-            if settings.trial_alerts:
-                for m in msgs:
-                    await self.tg.send(m)
+        if settings.trial_alerts:
+            for m in msgs:
+                await self.tg.send(m)
 
     async def _funding_series(self, mk: str, max_age: float = 3600):
         hit = self.funding.get(mk)
@@ -137,9 +148,9 @@ class Engine:
         if tr:
             res = daytrade.funding_progress(tr, cd, now_ms)
             if res:
-                self.store.set(open_key, None)
                 net = self.ledger.record(f"fund:{mk}:{tr['bar_ms']}", "Fonlama", mk, tr["direction"],
                                          tr["bar_ms"] / 1000, tr["entry"], tr["stop"], res["exit"], res["r"])
+                self.store.set(open_key, None)
                 if settings.trial_alerts:
                     await self.tg.send(report.funding_end_msg(mk, tr, res, net))
         i = daytrade.funding_decision_bar(cd, now_ms)
@@ -209,35 +220,49 @@ class Engine:
             await asyncio.sleep(period - (time.time() % period) + 20)
 
     # ------------------------------------------------------------------ raporlar
-    def _due(self, now: datetime) -> list[str]:
+    def _due(self, now: datetime) -> list[tuple[str, str]]:
         out = []
         for i, hm in enumerate(t.strip() for t in settings.report_times_utc.split(",") if t.strip()):
-            h, m = (int(x) for x in hm.split(":"))
-            if (now.hour, now.minute) >= (h, m):
+            try:
+                report_time = datetime.strptime(hm, "%H:%M").time()
+            except ValueError:
+                log.warning("Geçersiz rapor saati: %r", hm)
+                continue
+            if now.time() >= report_time:
                 key = f"rep:{now:%Y-%m-%d}:{hm}"
                 if not self.store.get(key):
-                    self.store.set(key, 1)
-                    out.append("plan" if i == 0 else "kapanis" if i == 2 else "durum")
+                    out.append((key, "plan" if i == 0 else "kapanis" if i == 2 else "durum"))
         if now.weekday() == 6 and now.hour >= 18:
             key = f"lab:{now:%G-W%V}"
             if not self.store.get(key):
-                self.store.set(key, 1)
-                out.append("lab")
+                out.append((key, "lab"))
         return out
 
     async def schedule_loop(self) -> None:
+        if not self.tg.enabled and not self.tg.dry_run:
+            return
         await asyncio.sleep(30)
-        now = datetime.now(timezone.utc)
-        if not self.store.get(f"boot:{now:%Y-%m-%d}"):
-            self.store.set(f"boot:{now:%Y-%m-%d}", 1)
-            self._due(now)  # açılışta geçmiş saatleri gönderilmiş say
-            await self.tg.send("⚛️ <b>IMPERION QUANTUM çevrimiçi</b>\nBTC · ETH · NASDAQ · GOLD izleniyor.\n/yardim")
+        startup = True
         while True:
+            now = datetime.now(timezone.utc)
             try:
-                for kind in self._due(datetime.now(timezone.utc)):
-                    await self.tg.send(await self.build_report(kind))
+                boot_key = f"boot:{now:%Y-%m-%d}"
+                if startup and not self.store.get(boot_key):
+                    for key, _ in self._due(now):
+                        self.store.set(key, 1)
+                    self.store.set(boot_key, 1)
+                    await self.tg.send("⚛️ <b>IMPERION QUANTUM çevrimiçi</b>\n"
+                                       "BTC · ETH · NASDAQ · GOLD izleniyor.\n/yardim")
+                startup = False
+                for key, kind in self._due(now):
+                    try:
+                        sent = await self.tg.send(await self.build_report(kind))
+                        if sent or self.tg.dry_run:
+                            self.store.set(key, 1)
+                    except Exception:  # noqa: BLE001
+                        log.exception("rapor hatası: %s", kind)
             except Exception:  # noqa: BLE001
-                log.exception("rapor hatası")
+                log.exception("rapor zamanlayıcı hatası")
             await asyncio.sleep(30)
 
     async def build_report(self, kind: str) -> str:
@@ -328,7 +353,10 @@ class Engine:
 
     # ------------------------------------------------------------------ yaşam döngüsü
     async def run(self) -> None:
-        await asyncio.gather(self.scan_loop(), self.schedule_loop(), self.tg.poll(self.handle))
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(self.scan_loop())
+            tasks.create_task(self.schedule_loop())
+            tasks.create_task(self.tg.poll(self.handle))
 
     def health(self) -> dict:
         return {

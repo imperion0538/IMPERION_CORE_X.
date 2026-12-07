@@ -12,16 +12,15 @@ MAX_LEN = 4000
 
 
 def chunks(text: str, limit: int = MAX_LEN) -> list[str]:
-    if len(text) <= limit:
-        return [text]
-    out, cur = [], ""
-    for line in text.split("\n"):
-        if len(cur) + len(line) + 1 > limit:
-            out.append(cur)
-            cur = ""
-        cur += line + "\n"
-    if cur.strip():
-        out.append(cur)
+    if limit < 1:
+        raise ValueError("limit pozitif olmalı")
+    out = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit) + 1 or limit
+        out.append(text[:cut])
+        text = text[cut:]
+    if text:
+        out.append(text)
     return out
 
 
@@ -42,7 +41,9 @@ class Telegram:
         if not self.enabled:
             log.info("[%s] telegram mesajı:\n%s", "DRY_RUN" if self.dry_run else "telegram kapalı", text[:1500])
             return False
-        ok = True
+        ok = bool(text.strip())
+        if not ok:
+            return False
         for part in chunks(text):
             for attempt in range(3):
                 try:
@@ -55,10 +56,13 @@ class Telegram:
                     if r.status_code == 400:  # HTML hatası → düz metin dene
                         r = await self._client.post(f"{self.base}/sendMessage", json={
                             "chat_id": chat_id or self.chat_id, "text": part})
+                        if r.status_code == 429:
+                            await asyncio.sleep(3)
+                            continue
                     ok = ok and r.is_success
                     break
-                except httpx.HTTPError as e:
-                    log.warning("telegram gönderim hatası: %s", e)
+                except (httpx.HTTPError, ValueError) as e:
+                    log.warning("telegram gönderim hatası: %s", type(e).__name__)
                     await asyncio.sleep(2 * (attempt + 1))
             else:
                 ok = False
@@ -72,7 +76,11 @@ class Telegram:
             try:
                 r = await self._client.get(f"{self.base}/getUpdates",
                                            params={"timeout": 30, "offset": self._offset})
+                r.raise_for_status()
                 data = r.json()
+                if not data.get("ok"):
+                    await asyncio.sleep(5)
+                    continue
                 for upd in data.get("result", []):
                     self._offset = upd["update_id"] + 1
                     msg = upd.get("message") or upd.get("edited_message") or {}
@@ -85,12 +93,12 @@ class Telegram:
                     try:
                         reply = await handler(cmd, parts[1:])
                     except Exception as e:  # noqa: BLE001
-                        log.exception("komut hatası")
-                        reply = f"⚠️ Komut işlenemedi: {e}"
+                        log.error("komut hatası: %s", type(e).__name__)
+                        reply = "⚠️ Komut işlenemedi."
                     if reply:
                         await self.send(reply)
             except (httpx.HTTPError, ValueError) as e:
-                log.warning("telegram poll hatası: %s", e)
+                log.warning("telegram poll hatası: %s", type(e).__name__)
                 await asyncio.sleep(5)
 
     async def close(self) -> None:
